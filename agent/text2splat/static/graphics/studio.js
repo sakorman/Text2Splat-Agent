@@ -38,7 +38,7 @@ function showError(message) {
   $("form-error").hidden = !message;
 }
 function updateControls() {
-  $("prompt").disabled = submitting || restoring || !!pendingTurn;
+  $("prompt").readOnly = submitting || restoring || !!pendingTurn;
   $("create-button").disabled = submitting || restoring || !!pendingTurn;
   $("cancel-button").disabled = pendingCancellations.has(current?.id);
   $("create-button").textContent = submitting ? "正在发送…" : restoring ? "正在恢复…" : pendingTurn ? "正在回复…" : "发送";
@@ -233,6 +233,7 @@ $("create-form").addEventListener("submit", async (event) => {
     return;
   }
   showError("");
+  if (document.activeElement === $("create-button")) $("prompt").focus({ preventScroll: true });
   submitting = true;
   updateControls();
   const body = JSON.stringify({ message, conversationId });

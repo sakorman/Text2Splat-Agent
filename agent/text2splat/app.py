@@ -88,7 +88,7 @@ class ChatRequest(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
-def create_app(settings=None, tools=None, model=None, chat_model=None):
+def create_app(settings=None, tools=None, model=None, chat_model=None, *, port=None):
     settings = settings or AgentSettings()
 
     @asynccontextmanager
@@ -106,6 +106,11 @@ def create_app(settings=None, tools=None, model=None, chat_model=None):
                     chat = ChatAgent(settings, workflow, generation, saver, model=chat_model)
                     app.state.generation, app.state.chat = generation, chat
                     await chat.start()
+                    if port is not None:
+                        store.lock.seek(0)
+                        store.lock.truncate()
+                        json.dump({"port": port, "instance": app.state.instance}, store.lock)
+                        store.lock.flush()
                     yield
                 finally:
                     if chat:
@@ -115,6 +120,7 @@ def create_app(settings=None, tools=None, model=None, chat_model=None):
             store.close()
 
     app = FastAPI(title="Text2Splat Agent", version="0.2.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.state.instance = uuid.uuid4().hex
     app.add_middleware(LocalOnly)
 
     @app.exception_handler(RequestValidationError)
@@ -140,6 +146,10 @@ def create_app(settings=None, tools=None, model=None, chat_model=None):
     @app.get("/")
     async def home():
         return RedirectResponse("/graphics/")
+
+    @app.head("/graphics/")
+    async def studio_ready():
+        return FileResponse(STATIC / "index.html", headers={"X-Text2Splat-Instance": app.state.instance})
 
     @app.get("/api/graphics/health")
     async def health():
@@ -246,7 +256,8 @@ def create_app(settings=None, tools=None, model=None, chat_model=None):
 def main():
     load_dotenv()
     import uvicorn
-    uvicorn.run(create_app(), host="127.0.0.1", port=int(os.getenv("PORT", "8080")),
+    port = int(os.getenv("PORT", "8080"))
+    uvicorn.run(create_app(port=port), host="127.0.0.1", port=port,
                 proxy_headers=False, timeout_graceful_shutdown=15)
 
 
