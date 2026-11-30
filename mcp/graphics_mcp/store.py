@@ -157,6 +157,10 @@ class Store:
         with Image.open(io.BytesIO(raw)) as image:
             if image.format != "PNG" or image.mode != "RGB" or max(image.size) > 2048:
                 raise ValueError(f"{label}与保存的图片格式不符")
+            # Older RGB PNGs may retain a transparency key. Their recorded digest
+            # is tied to the original bytes, so compositing on read would invalidate it.
+            if image.has_transparency_data and image.convert("RGBA").getchannel("A").getextrema()[0] < 255:
+                raise ValueError(f"{label}含有旧版未合成的透明像素，请重新生成。")
             require_pixel_variation(image, label)
         return raw
 
@@ -166,7 +170,13 @@ class Store:
         with Image.open(io.BytesIO(raw)) as source:
             if source.width * source.height > 24_000_000 or min(source.size) < 512:
                 raise ValueError("生成图片尺寸不符合要求")
-            image = ImageOps.exif_transpose(source).convert("RGB")
+            oriented = ImageOps.exif_transpose(source)
+            if oriented.has_transparency_data:
+                rgba = oriented.convert("RGBA")
+                image = Image.new("RGB", rgba.size, (128, 128, 128))
+                image.paste(rgba, mask=rgba.getchannel("A"))
+            else:
+                image = oriented.convert("RGB")
             image.thumbnail((2048, 2048))
             require_pixel_variation(image, label)
             digest = hashlib.sha256(image.tobytes()).hexdigest()

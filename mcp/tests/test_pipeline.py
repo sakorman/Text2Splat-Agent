@@ -205,6 +205,97 @@ def test_single_channel_one_pixel_difference_survives_the_color_check(setup):
     assert store.read_saved_image(ref, 0, entry, label="参考图") == buf.getvalue()
 
 
+@pytest.mark.parametrize("mode", ["RGBA", "LA", "P", "RGB"])
+def test_reference_transparency_is_flattened_before_pixel_checks(setup, mode):
+    _, store, fake, creative = setup
+    size = (512, 512)
+    if mode == "P":
+        image = Image.new("P", size, 0)
+        image.putpalette([20, 20, 20, 64, 64, 64, 240, 240, 240])
+        image.info["transparency"] = bytes([0, 128, 255])
+        middle, right = 1, 2
+    elif mode == "RGB":
+        image = Image.new("RGB", size, (20, 20, 20))
+        image.info["transparency"] = (20, 20, 20)
+        middle, right = (64, 64, 64), (240, 240, 240)
+    elif mode == "LA":
+        image = Image.new(mode, size, (20, 0))
+        middle, right = (64, 128), (240, 255)
+    else:
+        image = Image.new(mode, size, (20, 20, 20, 0))
+        middle, right = (64, 64, 64, 128), (240, 240, 240, 255)
+    image.paste(middle, (128, 0, 256, 512))
+    image.paste(right, (256, 0, 512, 512))
+    stream = io.BytesIO()
+    image.save(stream, "PNG")
+    fake.image = lambda prompt: stream.getvalue()
+    ref = completed_reference(creative, store)
+    asset = store.manifest(ref)["assets"][0]
+    with Image.open(io.BytesIO(store.read_saved_image(ref, 0, asset))) as saved:
+        assert saved.mode == "RGB" and "transparency" not in saved.info
+        assert saved.getpixel((0, 0)) == (128, 128, 128)
+        assert saved.getpixel((128, 0)) == ((64,) * 3 if mode == "RGB" else (96,) * 3)
+        assert saved.getpixel((256, 0)) == (240, 240, 240)
+
+
+@pytest.mark.parametrize("visible_object", [False, True], ids=["empty", "duplicate"])
+def test_hidden_texture_cannot_create_candidate_views(setup, visible_object):
+    _, store, fake, creative = setup
+    ref = completed_reference(creative, store)
+    calls = []
+
+    def candidate(prompt, reference):
+        calls.append(prompt)
+        image = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+        image.paste((len(calls), 255, 0, 0), (10, 10, 80, 80))
+        if visible_object:
+            image.paste((140, 64, 170, 255), (200, 80, 310, 430))
+        buf = io.BytesIO()
+        image.save(buf, "PNG")
+        return buf.getvalue()
+
+    fake.image = candidate
+    job = creative.multiview(ref, "transparent-views")
+    creative.execute(*store.claim())
+    state = store.get(job["id"])
+    if visible_object:
+        assert state["status"] == "needs_review" and "重复" in state["message"]
+        assert len(calls) == 2
+        assert state["assets"][0]["file_sha256"] == state["assets"][1]["file_sha256"]
+    else:
+        assert state["status"] == "failed" and "纯色" in state["message"]
+        assert len(calls) == 1
+    assert fake.reviews == 0 and "asset_set_id" not in state
+
+
+@pytest.mark.parametrize("key_used", [True, False])
+def test_preexisting_rgb_reference_with_transparency_key(setup, key_used):
+    _, store, fake, creative = setup
+    ref = completed_reference(creative, store)
+    path = store.directory(ref) / "00.png"
+    # Recreate an old RGB PNG where Pillow carried the source color key through conversion.
+    with Image.open(path) as saved:
+        image = saved.copy()
+    key = image.getpixel((0, 0)) if key_used else (1, 2, 3)
+    image.save(path, transparency=key)
+    manifest = store.manifest(ref)
+    manifest["assets"][0]["file_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    store.save_manifest(ref, manifest)
+    state = store.get(ref)
+    state["assets"] = manifest["assets"]
+    with store.transaction() as db:
+        db.execute("UPDATE jobs SET state=? WHERE id=?", (json.dumps(state), ref))
+    job = creative.multiview(ref, "reuse-keyed-png")
+    creative.execute(*store.claim())
+    result = store.get(job["id"])
+    if key_used:
+        assert result["status"] == "failed" and "透明像素" in result["message"]
+        assert fake.calls == 1 and fake.reviews == 0
+    else:
+        assert result["status"] == "succeeded" and fake.calls == 13
+    assert store.get(ref) == state
+
+
 @pytest.mark.parametrize("fault", ["replaced", "missing", "missing_digest", "wrong_filename", "cancelled"])
 def test_unverified_reference_never_starts_candidate_generation(setup, fault, monkeypatch):
     _, store, fake, creative = setup
