@@ -93,6 +93,36 @@ async def test_chat_remains_available_during_generation_and_duplicate_delegation
         await asyncio.wait_for(workflow.queue.join(), 3)
 
 
+async def test_clock_rollback_does_not_hide_an_active_delegation(chat_rig, monkeypatch):
+    chat, (workflow, store, tools, _) = chat_rig
+    monkeypatch.setattr('text2splat.chat_store.now', lambda: '2026-12-01T10:00:00Z')
+    chat.model.replies = [action('generate_3d_model', {'description': '一个青瓷杯'})]
+    first = await send(chat, '生成一个青瓷杯')
+    await asyncio.wait_for(workflow.queue.join(), 3)
+    assert store.get(first['jobId'])['status'] == 'READY'
+
+    monkeypatch.setattr('text2splat.chat_store.now', lambda: '2026-12-01T09:50:00Z')
+    cid = first['conversationId']
+    tools.block = True
+    chat.model.replies = [action('generate_3d_model', {'description': '一个陶土碗'})]
+    second = await send(chat, '再生成一个陶土碗', cid, 'second')
+    try:
+        await asyncio.wait_for(tools.entered.wait(), 1)
+        chat.model.replies = [action('generate_3d_model', {'description': '另一个花瓶'})]
+        third = await send(chat, '再做一个花瓶', cid, 'third')
+        assert len(store.list()) == 2
+        assert third['status'] == 'FAILED' and '还在生成' in third['assistant']
+        messages = chat.model.history[-1]
+        assert json.loads(messages[0].content.split('\n', 1)[1])['current_generation']['id'] == second['jobId']
+        assert [m.content for m in messages if isinstance(m, HumanMessage)][-3:] == [
+            first['message'], second['message'], third['message']]
+        assert [t['id'] for t in chat.store.conversation(cid)['turns']] == [
+            first['id'], second['id'], third['id']]
+    finally:
+        tools.release.set()
+        await asyncio.wait_for(workflow.queue.join(), 3)
+
+
 @pytest.mark.parametrize('reply', [
     action('creative_generate_reference'),
     action('generate_3d_model', {'description': '花瓶', 'job_id': 'foreign'}),

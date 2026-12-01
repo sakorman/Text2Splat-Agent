@@ -13,10 +13,17 @@ class ChatStore:
     def __init__(self, directory):
         self.path = directory / "chat.sqlite3"
         with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, created TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS turns (id TEXT PRIMARY KEY, conversation TEXT NOT NULL, "
-                       "request_key TEXT UNIQUE NOT NULL, payload TEXT NOT NULL, created TEXT NOT NULL)")
-            db.execute("CREATE INDEX IF NOT EXISTS conversation_turns ON turns(conversation, created)")
+                       "request_key TEXT UNIQUE NOT NULL, payload TEXT NOT NULL, created TEXT NOT NULL, "
+                       "position INTEGER NOT NULL)")
+            if "position" not in {col[1] for col in db.execute("PRAGMA table_info(turns)")}:
+                # The old append-only journal assigned rowids at insertion time.
+                db.execute("ALTER TABLE turns ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
+                db.execute("UPDATE turns SET position = rowid")
+                db.execute("DROP INDEX IF EXISTS conversation_turns")
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS turn_positions ON turns(conversation, position)")
 
     @contextmanager
     def connection(self):
@@ -48,7 +55,7 @@ class ChatStore:
             if not db.execute("SELECT 1 FROM conversations WHERE id=?", (cid,)).fetchone():
                 raise KeyError("对话不存在")
             turns = [json.loads(r[0]) for r in db.execute(
-                "SELECT payload FROM turns WHERE conversation=? ORDER BY created, id", (cid,))]
+                "SELECT payload FROM turns WHERE conversation=? ORDER BY position", (cid,))]
         return {"id": cid, "turns": turns}
 
     def pending(self):
@@ -83,8 +90,9 @@ class ChatStore:
             turn = dict(id=uuid.uuid4().hex, conversationId=conversation_id, requestConversationId=cid,
                         requestKey=key, message=message, status="QUEUED", assistant="", jobId=None,
                         createdAt=stamp, updatedAt=stamp, agent="chat_supervisor")
-            db.execute("INSERT INTO turns VALUES (?,?,?,?,?)", (turn["id"], conversation_id, key,
-                                                               json.dumps(turn, ensure_ascii=False), stamp))
+            db.execute("INSERT INTO turns (id, conversation, request_key, payload, created, position) "
+                       "SELECT ?, ?, ?, ?, ?, COALESCE(MAX(position), 0) + 1 FROM turns WHERE conversation=?",
+                       (turn["id"], conversation_id, key, json.dumps(turn, ensure_ascii=False), stamp, conversation_id))
             return turn, True
 
     def update(self, tid, **fields):
