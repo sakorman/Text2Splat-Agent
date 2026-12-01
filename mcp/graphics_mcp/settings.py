@@ -3,7 +3,7 @@ from pathlib import Path
 import os
 from urllib.parse import urlsplit
 
-from .text_models import text_model_from_env
+from .text_models import QUOTA_TEXT_MODEL, text_model_from_env
 
 
 GENERATION_CONFIG_ERRORS = {
@@ -30,6 +30,10 @@ class Settings:
     image_provider: str = field(default_factory=lambda: os.getenv("IMAGE_PROVIDER", "cogview"))
     allow_paid: bool = field(default_factory=lambda: os.getenv("ALLOW_PAID_IMAGE_API", "false").lower() == "true")
     webscan_url: str = field(default_factory=lambda: local_url(os.getenv("WEBSCAN_URL", "http://127.0.0.1:8787")))
+
+    @property
+    def vision_model(self):
+        return self.text_model if self.text_model == QUOTA_TEXT_MODEL else "glm-4.6v-flash"
 
     def generation_config_error(self) -> str | None:
         if not self.zhipu_key:

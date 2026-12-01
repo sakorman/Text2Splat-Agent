@@ -43,6 +43,11 @@ class FakeProviders:
             self.on_image()
         return png(self.calls)
 
+    def orbit_views(self, spec, reference, checkpoint):
+        for _ in range(12):
+            checkpoint()
+            yield self.image(spec["object_prompt"], reference)
+
     def review(self, reference, views):
         self.reviews += 1
         assert len(views) == 12
@@ -50,7 +55,8 @@ class FakeProviders:
 
 
 @pytest.fixture
-def setup(tmp_path):
+def setup(tmp_path, monkeypatch):
+    monkeypatch.setenv("WEBSCAN_REPO", str(tmp_path / "external-service"))
     settings = Settings(data_dir=tmp_path, zhipu_key="test-key", image_provider="cogview", allow_paid=False)
     store = Store(tmp_path)
     fake = FakeProviders()
@@ -109,7 +115,8 @@ def test_full_image_pipeline_and_review_gate(setup, monkeypatch):
     assert len(result["assets"]) == 12 and fake.calls == 13
     assert fake.reviews == 1
     manifest = store.manifest(multi["id"])
-    assert manifest["reference_conditioned"] is False
+    assert manifest["reference_conditioned"] is True
+    assert manifest["view_source"] == "reference_video_frames"
     assert manifest["geometry_verified"] is False
     fake.consistent = False
     rejected = creative.multiview(ref, "reject")
@@ -452,7 +459,7 @@ def test_text_and_vision_use_supported_output_modes(setup):
             if "response_format" in payload:
                 return httpx.Response(400, json={"error": "unsupported response_format"})
             images = [item for item in payload["messages"][0]["content"] if item["type"] == "image_url"]
-            assert len(images) == 13
+            assert len(images) == 2
             assert all(item["image_url"]["url"].startswith("data:image/jpeg;base64,") for item in images)
             result = {"consistent": True, "reason": "外观一致"}
         return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {
@@ -483,7 +490,7 @@ def test_interrupted_design_spec_never_requests_an_image(setup):
     assert len(requests) == 1 and fake.calls == 0
 
 
-def test_glm53_planning_uses_thinking_profile_without_changing_vision_or_images(setup):
+def test_glm53_handles_design_and_appearance_with_configured_profile(setup):
     settings, store, _, _ = setup
     settings = replace(settings, text_model="glm-5.3-flash")
     requests = []
@@ -491,14 +498,14 @@ def test_glm53_planning_uses_thinking_profile_without_changing_vision_or_images(
         body = json.loads(request.content)
         requests.append(body)
         assert body["max_tokens"] == 4096
-        if body["model"] == "glm-5.3-flash":
-            assert body["thinking"] == {"type": "enabled", "clear_thinking": True}
-            assert body["reasoning_effort"] == "low"
+        assert body["model"] == "glm-5.3-flash"
+        assert body["thinking"] == {"type": "enabled", "clear_thinking": True}
+        assert body["reasoning_effort"] == "low"
+        if "response_format" in body:
             assert body["response_format"] == {"type": "json_object"}
             result = {"title": "花瓶", "object_prompt": "青瓷花瓶"}
         else:
-            assert body["model"] == "glm-4.6v-flash" and body["thinking"] == {"type": "disabled"}
-            assert "reasoning_effort" not in body and "response_format" not in body
+            assert len(body["messages"][0]["content"]) == 3
             result = {"consistent": True, "reason": "一致"}
         return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {
             "role": "assistant", "content": json.dumps(result), "reasoning_content": "private"}}]})
@@ -870,3 +877,15 @@ def test_real_mcp_preserves_temporary_error_code(setup, monkeypatch):
         assert "TEMPORARY_UNAVAILABLE" in str(result)
         assert "本地重建服务暂不可用" in str(result)
     anyio.run(check)
+
+
+def test_disconnected_adjacent_pair_stops_before_appearance_review(setup, monkeypatch):
+    _, store, fake, creative = setup
+    ref = completed_reference(creative, store)
+    job = creative.multiview(ref, "unmatched")
+    pairs = [{"inliers": 45}, {"inliers": 0}]
+    monkeypatch.setattr("graphics_mcp.creative.local_overlap", lambda folder: pairs)
+    creative.execute(*store.claim())
+    state = store.get(job["id"])
+    assert state["status"] == "needs_review" and state["adjacent_overlap"] == pairs
+    assert fake.reviews == 0

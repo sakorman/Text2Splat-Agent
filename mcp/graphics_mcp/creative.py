@@ -1,6 +1,7 @@
 import logging
 import threading
 
+from .overlap import local_overlap
 from .providers import ANGLES, ProviderError, Providers
 from .settings import Settings
 from .store import Store
@@ -24,8 +25,9 @@ class Creative:
         return {"configured": issue is None, "configuration_error": issue,
                 "image_provider": provider if provider in models else None,
                 "worker_running": self.thread is not None and self.thread.is_alive() and not self.stop.is_set(),
-                "paid_enabled": self.settings.allow_paid, "reference_conditioned": self.settings.image_provider == "seedream",
-                "text_model": self.settings.text_model, "vision_model": "glm-4.6v-flash",
+                "paid_enabled": self.settings.allow_paid, "reference_conditioned": provider in models,
+                "multiview_model": "cogvideox-flash" if provider == "cogview" else models.get(provider),
+                "text_model": self.settings.text_model, "vision_model": self.settings.vision_model,
                 "image_model": models.get(provider)}
 
     def reference(self, prompt, request_id):
@@ -71,12 +73,17 @@ class Creative:
                 spec = reference["spec"]
                 assets, views = [], []
                 seen = {}
+                is_orbit = self.settings.image_provider == "cogview"
+                stream = self.providers.orbit_views(spec, ref_raw, lambda: self.checkpoint(jid)) if is_orbit else None
                 for index, angle in enumerate(ANGLES):
                     self.checkpoint(jid)
                     self.store.update(jid, stage="multiview", message=f"正在生成视图 {index + 1}/12", assets=assets)
-                    prompt = (spec["object_prompt"] + f"。拍摄同一个物件，{angle}。仅改变相机位置，保持形状、纹理、"
+                    if is_orbit:
+                        raw = next(stream)
+                    else:
+                        prompt = (spec["object_prompt"] + f"。拍摄同一个物件，{angle}。仅改变相机位置，保持形状、纹理、"
                               "颜色、光照不变。单张图片，不要拼图。物体完整入镜、居中、四周留白，无道具。")
-                    raw = self.providers.image(prompt, ref_raw)
+                        raw = self.providers.image(prompt, ref_raw)
                     self.checkpoint(jid)
                     assets.append(self.store.save_image(jid, index, raw, label=f"第 {index + 1} 张候选视图"))
                     self.checkpoint(jid)
@@ -91,12 +98,22 @@ class Creative:
                     views.append(self.store.read_saved_image(jid, index, assets[-1]))
                     self.store.update(jid, assets=assets)
                 self.checkpoint(jid)
+                overlap = None
+                if is_orbit:
+                    self.store.update(jid, stage="multiview", message="正在匹配相邻视图的共同特征")
+                    overlap = local_overlap(self.store.directory(jid))
+                    self.checkpoint(jid)
+                    if overlap is not None and any(pair["inliers"] == 0 for pair in overlap):
+                        self.store.update(jid, status="needs_review", stage="multiview", assets=assets,
+                                          adjacent_overlap=overlap, message="部分相邻视图缺少经几何验证的共同特征，请重新生成。")
+                        return
                 self.store.update(jid, stage="review", message="正在检查物件外观一致性")
                 review = self.providers.review(ref_raw, views)
                 self.checkpoint(jid)
                 manifest = {"kind": kind, "spec": spec, "assets": assets, "review": review,
                             "provider": self.settings.image_provider, "reference_id": payload["reference_id"],
-                            "geometry_verified": False, "reference_conditioned": self.settings.image_provider == "seedream"}
+                            "geometry_verified": False, "reference_conditioned": True, "adjacent_overlap": overlap,
+                            "view_source": "reference_video_frames" if is_orbit else "reference_conditioned_images"}
                 self.store.save_manifest(jid, manifest)
                 if not review["consistent"]:
                     self.store.update(jid, status="needs_review", stage="review", message=review["reason"], assets=assets, review=review)

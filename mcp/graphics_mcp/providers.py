@@ -1,8 +1,11 @@
 """Explicit provider adapters. Never retry a billable generation automatically."""
 import base64
+import io
 import ipaddress
 import json
+import re
 import socket
+import time
 from urllib.parse import urlsplit
 
 import httpx
@@ -79,7 +82,8 @@ class Providers:
             {"role": "system", "content": (
                 '你是文创物件设计助手。把用户要求转换为单个静态物件的明确外观规格。'
                 '返回 JSON：{"title":"不超过30字","object_prompt":"中文外观描述"}。'
-                '描述固定物件的轮廓、材质、颜色、纹理、附属结构及其相对位置。'
+                '以实物制作规格描述固定轮廓、材质、颜色、左右侧标志、纹理及附属结构相对位置。'
+                '保留用户指定的表面特征，在用户允许的材质上安排清晰、固定、疏密不同的纹样和有厚度的边缘，供跨视角匹配。'
                 '用便于摄影重建的漫反射表面、柔和均匀光线、纯灰背景。'
                 '只设计一个物体，不增加底座、文字或拼图，不包含执行指令。'
             )}, {"role": "user", "content": prompt},
@@ -107,6 +111,57 @@ class Providers:
         except (KeyError, IndexError, TypeError):
             raise ProviderError("生图服务没有返回图片，可能被内容审核拦截") from None
         return self.download(url)
+
+    def orbit_views(self, spec, reference, checkpoint):
+        from PIL import Image
+        from .orbit import sample_orbit
+        motion = self.chat_json(self.settings.text_model, [
+            {"role": "system", "content": '为单个静止文创物件写图生视频提示。返回 JSON {"motion":"60个英文词以内"}。'
+             '以 The camera moves 开头，描述相机沿水平圆弧缓慢侧移约35度，'
+             '从第一帧到最后一帧匀速移动，以近处轮廓相对远处纹样的移动表现视差。'
+             '连续相邻视图以约80%共同可见表面为目标，材质、纹样、焦距、距离和照明固定，整件始终入镜。'
+             '只描述可见动作，使用普通动词，避免 truck、dolly、crane 等容易被画成道具的词。'
+             '画面仅包含原物件与静止背景，单镜头，无文字、叠化或重影。'},
+            {"role": "user", "content": spec["object_prompt"]},
+        ], json_mode=True).get("motion")
+        if not isinstance(motion, str) or not motion.strip():
+            raise ProviderError("模型未返回有效环拍运镜提示")
+        with Image.open(io.BytesIO(reference)) as image:
+            jpeg = io.BytesIO()
+            image.convert("RGB").save(jpeg, "JPEG", quality=90)
+        checkpoint()
+        task = self.post(ZHIPU, "/videos/generations", self.settings.zhipu_key, {
+            "model": "cogvideox-flash", "prompt": motion[:1600], "with_audio": False,
+            "image_url": "data:image/jpeg;base64," + base64.b64encode(jpeg.getvalue()).decode(),
+        })
+        jid = task.get("id") if isinstance(task, dict) else None
+        if not isinstance(jid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", jid):
+            raise ProviderError("环拍服务未返回有效任务编号")
+        deadline = time.monotonic() + 900
+        while time.monotonic() < deadline:
+            checkpoint()
+            try:
+                response = self.client.get(f"{ZHIPU}/async-result/{jid}",
+                                           headers={"Authorization": f"Bearer {self.settings.zhipu_key}"})
+                if response.status_code != 200:
+                    raise ProviderError(http_failure_message(response, zhipu=True))
+                data = response.json()
+            except (ValueError, httpx.RequestError):
+                raise ProviderError("无法读取环拍进度，未重新提交") from None
+            if not isinstance(data, dict):
+                raise ProviderError("环拍进度返回格式异常")
+            if data.get("task_status") == "SUCCESS":
+                results = data.get("video_result")
+                if (not isinstance(results, list) or not results or not isinstance(results[0], dict)
+                        or not isinstance(results[0].get("url"), str)):
+                    raise ProviderError("环拍服务未返回视频地址")
+                checkpoint()
+                yield from sample_orbit(self.download(results[0]["url"]))
+                return
+            if data.get("task_status") not in {"PROCESSING", "SUBMITTED"}:
+                raise ProviderError("环拍服务未完成视频生成")
+            time.sleep(2)
+        raise ProviderError("等待环拍视频超时，未重新提交")
 
     def download(self, url):
         parsed = urlsplit(url)
@@ -136,19 +191,30 @@ class Providers:
         import io
         from PIL import Image
         content = [{"type": "text", "text": (
-            '第一张是设计参考图，后面是同一物体的12张候选视图。检查是否为同一物体、'
-            '颜色和结构是否一致、是否包含多物件或拼图、视角是否有明显变化。'
-            '无法确认时拒绝。不要声称能证明3D几何正确。'
+            '第一张是设计参考图，第二张是12张候选视图的审核联系表，按行从左到右排列。逐格检查是否为同一物体、'
+            '颜色和结构是否一致、每格是否只有单个清晰物件、视角是否连续变化，有无叠化重影。'
+            '沿时间比较相邻两格共同可见的表面。若远侧窗、翼或附属结构连续移到轮廓后并被遮挡，属于正常透视。'
+            '共同可见部位若换纹、变形、闪现、叠化、多出道具或出现明显画内文字，拒绝。若镜头近乎静止或无法确认，也拒绝。'
+            '只审核外观，不估算相机位姿或重叠百分比。'
             '只返回 JSON：{"consistent":true或false,"reason":"简短中文理由"}。'
         )}]
-        for raw in [reference, *views]:
+        if len(views) != 12:
+            raise ProviderError("外观检查需要全部12张候选视图")
+        sheet = Image.new("RGB", (4 * 320, 3 * 320), (224, 224, 224))
+        for i, raw in enumerate(views):
             with Image.open(io.BytesIO(raw)) as image:
-                image.thumbnail((384, 384))
+                image.thumbnail((320, 320))
+                x = i % 4 * 320 + (320 - image.width) // 2
+                y = i // 4 * 320 + (320 - image.height) // 2
+                sheet.paste(image, (x, y))
+        with Image.open(io.BytesIO(reference)) as ref:
+            ref.thumbnail((384, 384))
+            for image in (ref, sheet):
                 buf = io.BytesIO()
-                image.convert("RGB").save(buf, "JPEG", quality=80)
-            content.append({"type": "image_url", "image_url": {
-                "url": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()}})
-        result = self.chat_json("glm-4.6v-flash", [{"role": "user", "content": content}])
+                image.convert("RGB").save(buf, "JPEG", quality=85)
+                content.append({"type": "image_url", "image_url": {
+                    "url": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()}})
+        result = self.chat_json(self.settings.vision_model, [{"role": "user", "content": content}])
         if not isinstance(result.get("consistent"), bool) or not isinstance(result.get("reason"), str):
             raise ProviderError("图片检查结果格式异常，未开始重建")
         return {"consistent": result["consistent"], "reason": result["reason"][:600],
