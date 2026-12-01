@@ -253,6 +253,24 @@ async def test_quality_and_artifact_gates(rig, flag, status, absent):
     assert "result" not in job
 
 
+async def test_appearance_warning_survives_reconstruction(rig, monkeypatch):
+    workflow, _, tools, _ = rig
+    original = tools.call
+    warning = {"consistent": False, "reason": "共同可见墙面上的砖纹变化", "scope": "appearance_only"}
+
+    async def with_warning(name, args):
+        result = await original(name, args)
+        if name == "creative_get_job" and args["job_id"] == VIEWS:
+            result["review"] = warning
+        return result
+
+    monkeypatch.setattr(tools, "call", with_warning)
+    job = await complete(workflow)
+    assert job["status"] == "READY" and job["review"] == warning
+    assert tools.calls["webscan_import_generated_views"] == tools.calls["webscan_start_reconstruction"] == 1
+    assert tools.calls["webscan_get_result"] == 1
+
+
 async def test_cancel_wins_over_late_success(rig):
     workflow, store, tools, _ = rig
     tools.block = True

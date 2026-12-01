@@ -108,6 +108,11 @@ function render(job) {
               ? "进度连接暂时中断，正在恢复；无需重新生成。"
               : stages[job.status] || "正在处理，请稍候…";
   $("progress-message").hidden = false;
+  const appearanceNote = $("appearance-note");
+  appearanceNote.hidden = job.review?.consistent !== false;
+  appearanceNote.textContent = appearanceNote.hidden
+    ? ""
+    : "外观一致性提示：" + (job.review.reason || "部分视图的外观可能有差异。");
   $("cancel-button").hidden = done;
   $("cancel-button").textContent =
     job.status === "CANCELLING" ? "再次取消" : "取消生成";
@@ -124,7 +129,7 @@ function render(job) {
   if (model) addLink("下载模型", model.url);
   if (viewerUrl) addLink("打开完整预览", viewerUrl);
   $("result").querySelector("p").textContent = viewerUrl
-    ? "拖动旋转，滚动缩放"
+    ? "选择「环绕查看」后可拖动旋转、滚动缩放。"
     : "预览暂不可用，可下载模型查看。";
   if (done) {
     events?.close();

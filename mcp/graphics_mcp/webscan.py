@@ -60,15 +60,17 @@ class Webscan:
                 or len({a["sha256"] for a in images}) != 12):
             raise ValueError("重建需要 12 张不同的候选视图")
         review = manifest.get("review")
-        if not isinstance(review, dict) or review.get("consistent") is not True:
-            raise ValueError("候选视图尚未通过外观一致性检查")
+        if (not isinstance(review, dict) or type(review.get("consistent")) is not bool
+                or not isinstance(review.get("reason"), str)):
+            raise ValueError("候选视图缺少有效的外观检查记录")
         # The manifest can be on disk before Creative commits its terminal result.
         job = self.store.get(asset_set_id)
         if (job.get("id") != asset_set_id or job.get("status") != "succeeded"
                 or job.get("asset_set_id") != asset_set_id):
             raise ValueError("多视角任务尚未确认成功，无法导入候选视图")
         saved_review = job.get("review")
-        if not isinstance(saved_review, dict) or saved_review.get("consistent") is not True or saved_review != review:
+        if (not isinstance(saved_review, dict) or type(saved_review.get("consistent")) is not bool
+                or saved_review != review):
             raise ValueError("候选视图的审核结论与任务记录不一致")
         saved = job.get("assets")
         if not isinstance(saved, list) or len(saved) != len(images):

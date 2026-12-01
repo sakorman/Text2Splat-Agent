@@ -114,10 +114,6 @@ class Creative:
                             "provider": self.settings.image_provider, "reference_id": payload["reference_id"],
                             "geometry_verified": False, "reference_conditioned": True, "adjacent_overlap": overlap,
                             "view_source": "reference_video_frames" if is_orbit else "reference_conditioned_images"}
-                self.store.save_manifest(jid, manifest)
-                if not review["consistent"]:
-                    self.store.update(jid, status="needs_review", stage="review", message=review["reason"], assets=assets, review=review)
-                    return
             self.checkpoint(jid)
             self.store.save_manifest(jid, manifest)
             self.store.update(jid, status="succeeded", stage="complete", message="图片已生成", asset_set_id=jid,

@@ -88,7 +88,7 @@ Agent 和 Creative MCP 都会核对智谱返回的 `finish_reason`。普通回�
 
 3D 专家保留 **ReAct**：`preflight → model ⇄ tools → finish`。选定的文本模型（默认 `glm-4.7-flash`）通过 LangChain 原生 function calling 选择行动，工具结果作为 ToolMessage 返回模型，再由模型决定继续、检查任务或停止。专家收到主管整理的物件要求，不接收整段闲聊历史；任务 ID、供应商、训练参数和结果地址由程序绑定。
 
-模型可调用 `generate_reference`、`generate_multiview`、`import_views`、`reconstruct`、`validate_result`、`inspect_task`、`finish`、`stop`。生成工具封装已有 MCP 提交与等待；LangChain StructuredTool 仍通过官方 MCP SDK 执行底层调用。真实依赖仍由代码检查：只有参考图完成才能生成候选视图，审核通过才能导入，真实重建与产物验证通过才能完成。
+模型可调用 `generate_reference`、`generate_multiview`、`import_views`、`reconstruct`、`validate_result`、`inspect_task`、`finish`、`stop`。生成工具封装已有 MCP 提交与等待；LangChain StructuredTool 仍通过官方 MCP SDK 执行底层调用。真实依赖仍由代码检查：只有参考图完成才能生成候选视图，完成外观检查并通过候选图完整性检查后即可导入，真实重建与产物验证通过才能完成。
 
 每个任务最多 **12 轮决策**，单次决策最多等待 45 秒、最多输出 1024 tokens，不自动重试模型请求。正常 3D 路径需要约 6 次决策调用，另有原来的设计规划和视觉审核；轮询不会消耗额外模型 token。每轮只执行一个工具，多工具批次整批拒绝；生成、导入、重建和验证各最多执行一次。实际工具失败后先清理下游，再让模型观察失败并检查或停止，不自动重新生图或续训。工具参数错误可在剩余决策预算内纠正。
 
@@ -129,7 +129,7 @@ ReAct 每轮对任务上下文做预算检查：超过 **12,000 个 JSON 字符*
   → Gaussian PLY / Viewer
 ```
 
-**参考图与环拍。** CogView-3-Flash 生成参考图，GLM 编写运镜指令，CogVideoX-Flash 接收参考图并生成一次连续镜头。Creative MCP 在本机解码并按时间顺序均匀抽取 12 张独立 PNG。提示要求相邻画面约八成物件表面持续可见，这个数值是拍摄目标。使用本机 web-scan 环境时，清单记录 11 对相邻图经 COLMAP 几何验证的匹配点数，以及相对于两图较小特征点数的比例。有相邻对缺少匹配时，任务停在待复核状态。只有后续求姿、Brush 训练和 PLY 校验均通过，才展示 3D 结果。[智谱模型目录](https://docs.bigmodel.cn/cn/guide/start/model-overview.md)
+**参考图与环拍。** CogView-3-Flash 生成参考图，GLM 编写运镜指令，CogVideoX-Flash 接收参考图并生成一次连续镜头。Creative MCP 在本机解码并按时间顺序均匀抽取 12 张独立 PNG。提示要求相邻画面约八成物件表面持续可见，这个数值是拍摄目标。使用本机 web-scan 环境时，清单记录 11 对相邻图经 COLMAP 几何验证的匹配点数，以及相对于两图较小特征点数的比例。有相邻对缺少匹配时，任务停在待复核状态。外观检查发现纹理或结构差异时，页面显示具体原因，合格的候选图继续进入 COLMAP。只有求姿、Brush 训练和 PLY 校验均通过，才展示 3D 结果。[智谱模型目录](https://docs.bigmodel.cn/cn/guide/start/model-overview.md)
 
 参考图或某张候选图整张为纯色时，生成会停在这张图，并提示重新生成。检查基于归一化后的 RGB 像素。只要还有颜色变化，图片就继续接受后续检查。复用旧参考图和导入本地候选图文件时也会核对像素。
 

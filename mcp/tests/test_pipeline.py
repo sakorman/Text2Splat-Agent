@@ -119,11 +119,11 @@ def test_full_image_pipeline_and_review_gate(setup, monkeypatch):
     assert manifest["view_source"] == "reference_video_frames"
     assert manifest["geometry_verified"] is False
     fake.consistent = False
-    rejected = creative.multiview(ref, "reject")
+    warned = creative.multiview(ref, "warn")["id"]
     creative.execute(*store.claim())
-    assert store.get(rejected["id"])["status"] == "needs_review"
-    with pytest.raises(ValueError, match="一致性"):
-        Webscan(settings, store).import_views(rejected["id"])
+    assert store.get(warned)["status"] == "succeeded"
+    assert Webscan(settings, store)._reviewed_manifest(warned)["review"] == {
+        "consistent": False, "reason": "结构不一致", "scope": "appearance_only"}
 
 
 def test_cancel_during_image_response_never_starts_next_image(setup):
@@ -623,7 +623,7 @@ def test_unreviewed_or_invalid_view_never_creates_capture(setup, fault):
     assert requests == [] and store.link("import:" + aid) is None
 
 
-@pytest.mark.parametrize("fault", ["cancelled_after_save", "failed_after_save", "review_rejected",
+@pytest.mark.parametrize("fault", ["cancelled_after_save", "failed_after_save", "changed_negative_review",
                                    "replaced_with_new_manifest", "changed_review_on_linked_capture"])
 def test_import_requires_the_committed_multiview_result(setup, monkeypatch, fault):
     settings, store, fake, creative = setup
@@ -638,18 +638,17 @@ def test_import_requires_the_committed_multiview_result(setup, monkeypatch, faul
         elif fault == "failed_after_save":
             raise OSError("injected failure after writing the manifest")
 
-    fake.consistent = fault != "review_rejected"
+    fake.consistent = fault != "changed_negative_review"
     with monkeypatch.context() as patch:
         patch.setattr(store, "save_manifest", interrupt_after_save)
         creative.execute(*store.claim())
 
-    expected_status = {"cancelled_after_save": "cancelled", "failed_after_save": "failed",
-                       "review_rejected": "needs_review"}.get(fault, "succeeded")
+    expected_status = {"cancelled_after_save": "cancelled", "failed_after_save": "failed"}.get(fault, "succeeded")
     state = store.get(aid)
     assert state["status"] == expected_status
     manifest = store.manifest(aid)
     key = "import:" + aid
-    if fault == "review_rejected":
+    if fault == "changed_negative_review":
         manifest["review"]["consistent"] = True
     elif fault == "replaced_with_new_manifest":
         manifest["assets"][0] = store.save_image(aid, 0, png(61))
@@ -707,6 +706,7 @@ def test_import_rejects_unrelated_or_incomplete_ready_capture(setup, fault):
 @pytest.mark.parametrize("lost_reply", [None, "frames", "finalize"], ids=["normal", "lost-frame", "lost-finalize"])
 def test_webscan_http_contract_and_artifact_gate(setup, lost_reply):
     settings, store, fake, creative = setup
+    fake.consistent = False  # An appearance warning must survive import and real artifact checks.
     ref = completed_reference(creative, store)
     multi = creative.multiview(ref, "multi")
     aid = multi["id"]
