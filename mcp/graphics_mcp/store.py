@@ -124,6 +124,21 @@ class Store:
     def directory(self, asset_id):
         return self.assets / valid_id(asset_id)
 
+    def save_orbit_source(self, jid, raw, total, selected):
+        directory = self.directory(jid)
+        directory.mkdir(exist_ok=True)
+        target = directory / "orbit.mp4"
+        temp = directory / "orbit.mp4.tmp"
+        try:
+            temp.write_bytes(raw)
+            temp.replace(target)
+        finally:
+            temp.unlink(missing_ok=True)
+        self.update(jid, orbit_source={
+            "name": target.name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+            "decoded_frames": total, "selected_indices": selected,
+        })
+
     def manifest(self, asset_id):
         try:
             return json.loads((self.directory(asset_id) / "manifest.json").read_text())

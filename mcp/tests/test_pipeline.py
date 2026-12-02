@@ -43,7 +43,7 @@ class FakeProviders:
             self.on_image()
         return png(self.calls)
 
-    def orbit_views(self, spec, reference, checkpoint):
+    def orbit_views(self, spec, reference, checkpoint, *, record_source=None):
         for _ in range(12):
             checkpoint()
             yield self.image(spec["object_prompt"], reference)
@@ -888,4 +888,26 @@ def test_disconnected_adjacent_pair_stops_before_appearance_review(setup, monkey
     creative.execute(*store.claim())
     state = store.get(job["id"])
     assert state["status"] == "needs_review" and state["adjacent_overlap"] == pairs
+    assert "2 对相邻视图中有 1 对" in state["message"] and "2–3" in state["message"]
     assert fake.reviews == 0
+
+
+def test_optional_video_write_failure_allows_candidate_generation(setup, monkeypatch):
+    _, store, fake, creative = setup
+    ref = completed_reference(creative, store)
+    jid = creative.multiview(ref, "full-disk")["id"]
+    original = fake.orbit_views
+
+    def with_source(spec, reference, checkpoint, *, record_source):
+        record_source(b"test video", 12, list(range(12)))
+        yield from original(spec, reference, checkpoint)
+
+    def fail_save(*args):
+        raise OSError("out of space")
+
+    monkeypatch.setattr(fake, "orbit_views", with_source)
+    monkeypatch.setattr(store, "save_orbit_source", fail_save)
+    creative.execute(*store.claim())
+    state = store.get(jid)
+    assert state["status"] == "succeeded" and len(state["assets"]) == 12
+    assert "orbit_source" not in state

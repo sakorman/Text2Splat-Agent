@@ -99,6 +99,8 @@ Creative 与 Web-scan 两个服务只监听 loopback，使用 `/mcp` Streamable 
 
 可选 `IMAGE_PROVIDER=seedream` 将参考图输入每次视图生成请求。必须同时配置 `ARK_API_KEY` 与 `ALLOW_PAID_IMAGE_API=true`。不自动重试、不自动切换供应商，每次完整尝试最多 13 个生图请求。参考图约束仍不能保证跨图三维一致性。
 
+默认环拍完成解码后，Creative 将供应商返回的视频保存到本机 `GRAPHICS_DATA_DIR/assets/<viewsJobId>/orbit.mp4`。下载上限为 16 MiB。用 `creative_get_job` 查询该多视角子任务，`orbit_source` 包含原文件的 SHA-256、字节数、解码帧数和从 0 开始的抽帧序号。排查失败时可按这些序号从同一视频提取图片，离线比较选帧结果。页面提示中的视图编号从 1 开始，对应送去匹配的 12 张图片。已有任务、未完整解码的视频和本机写入失败的任务可能没有原片记录。
+
 ## 任务可靠性
 
 - 聊天前端使用 `Idempotency-Key`，相同 key/内容/对话复用消息，冲突返回 400。发送前写入 `sessionStorage` 与 `?chat_request=`；受理后改为 `?chat=`，恢复只调用 GET 消息/会话接口。未确认消息不能被另一条发送悄悄替换；旧生成请求记录仍只读恢复。

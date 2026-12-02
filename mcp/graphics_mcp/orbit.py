@@ -4,7 +4,7 @@ import io
 import av
 
 
-def sample_orbit(raw, count=12):
+def sample_orbit(raw, count=12, *, record_source=None):
     # Count decoded frames rather than trusting a container's nominal frame rate.
     def frames():
         with av.open(io.BytesIO(raw), format="mov", options={"protocol_whitelist": "pipe"}) as clip:
@@ -20,7 +20,9 @@ def sample_orbit(raw, count=12):
         total = sum(1 for _ in frames())
         if total < count:
             raise ValueError("环拍可解码帧数不足")
-        selected = {round(i * (total - 1) / (count - 1)) for i in range(count)}
+        selected = [round(i * (total - 1) / (count - 1)) for i in range(count)]
+        if record_source is not None:
+            record_source(raw, total, selected)
         for i, frame in enumerate(frames()):
             if i in selected:
                 buf = io.BytesIO()

@@ -112,7 +112,7 @@ class Providers:
             raise ProviderError("生图服务没有返回图片，可能被内容审核拦截") from None
         return self.download(url)
 
-    def orbit_views(self, spec, reference, checkpoint):
+    def orbit_views(self, spec, reference, checkpoint, *, record_source=None):
         from PIL import Image
         from .orbit import sample_orbit
         motion = self.chat_json(self.settings.text_model, [
@@ -156,7 +156,9 @@ class Providers:
                         or not isinstance(results[0].get("url"), str)):
                     raise ProviderError("环拍服务未返回视频地址")
                 checkpoint()
-                yield from sample_orbit(self.download(results[0]["url"]))
+                raw = self.download(results[0]["url"])
+                checkpoint()
+                yield from sample_orbit(raw, record_source=record_source)
                 return
             if data.get("task_status") not in {"PROCESSING", "SUBMITTED"}:
                 raise ProviderError("环拍服务未完成视频生成")

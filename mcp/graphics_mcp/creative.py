@@ -1,5 +1,6 @@
 import logging
 import threading
+from functools import partial
 
 from .overlap import local_overlap
 from .providers import ANGLES, ProviderError, Providers
@@ -47,6 +48,13 @@ class Creative:
         if self.stop.is_set() or self.store.get(jid)["status"] == "cancelled":
             raise Cancelled()
 
+    def record_orbit(self, jid, raw, total, selected):
+        self.checkpoint(jid)
+        try:
+            self.store.save_orbit_source(jid, raw, total, selected)
+        except OSError:
+            logging.getLogger(__name__).warning("Could not retain orbit video for offline analysis")
+
     def execute(self, jid, kind, payload):
         try:
             self.checkpoint(jid)
@@ -74,7 +82,11 @@ class Creative:
                 assets, views = [], []
                 seen = {}
                 is_orbit = self.settings.image_provider == "cogview"
-                stream = self.providers.orbit_views(spec, ref_raw, lambda: self.checkpoint(jid)) if is_orbit else None
+                if is_orbit:
+                    stream = self.providers.orbit_views(
+                        spec, ref_raw, lambda: self.checkpoint(jid),
+                        record_source=partial(self.record_orbit, jid),
+                    )
                 for index, angle in enumerate(ANGLES):
                     self.checkpoint(jid)
                     self.store.update(jid, stage="multiview", message=f"正在生成视图 {index + 1}/12", assets=assets)
@@ -103,9 +115,12 @@ class Creative:
                     self.store.update(jid, stage="multiview", message="正在匹配相邻视图的共同特征")
                     overlap = local_overlap(self.store.directory(jid))
                     self.checkpoint(jid)
-                    if overlap is not None and any(pair["inliers"] == 0 for pair in overlap):
+                    missing = [f"{i}–{i + 1}" for i, pair in enumerate(overlap or [], start=1) if pair["inliers"] == 0]
+                    if missing:
                         self.store.update(jid, status="needs_review", stage="multiview", assets=assets,
-                                          adjacent_overlap=overlap, message="部分相邻视图缺少经几何验证的共同特征，请重新生成。")
+                                          adjacent_overlap=overlap,
+                                          message=f"{len(overlap)} 对相邻视图中有 {len(missing)} 对缺少经几何验证的共同特征"
+                                                  f"（视图编号 {', '.join(missing)}）。请重新生成。")
                         return
                 self.store.update(jid, stage="review", message="正在检查物件外观一致性")
                 review = self.providers.review(ref_raw, views)

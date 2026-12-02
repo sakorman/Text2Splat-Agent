@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import sqlite3
@@ -7,10 +8,12 @@ import httpx
 import pytest
 from PIL import Image
 
+from graphics_mcp.creative import Creative
 from graphics_mcp.orbit import sample_orbit
 from graphics_mcp.overlap import read_pairs
 from graphics_mcp.providers import Providers
 from graphics_mcp.settings import Settings
+from graphics_mcp.store import Store
 
 
 def clip(frames=24):
@@ -28,7 +31,7 @@ def clip(frames=24):
     return buf.getvalue()
 
 
-def test_ordered_views_from_one_reference_conditioned_submission(monkeypatch):
+def test_ordered_views_from_one_reference_conditioned_submission(monkeypatch, tmp_path):
     raw = clip()
     calls = []
     def respond(req):
@@ -46,7 +49,15 @@ def test_ordered_views_from_one_reference_conditioned_submission(monkeypatch):
         p = Providers(Settings(zhipu_key="fixture"), client)
         monkeypatch.setattr(p, "chat_json", lambda *a, **kw: {"motion": "one orbit"})
         monkeypatch.setattr(p, "download", lambda url: raw)
-        snapshots = list(p.orbit_views({"object_prompt": "测试展品"}, reference.getvalue(), lambda: None))
+        store = Store(tmp_path)
+        job = store.submit("views", "multiview", {})["id"]
+        creative = Creative(p.settings, store, p)
+        snapshots = list(p.orbit_views({"object_prompt": "测试展品"}, reference.getvalue(), lambda: None,
+                                       record_source=lambda *args: creative.record_orbit(job, *args)))
+    saved = store.get(job)["orbit_source"]
+    assert saved == {"name": "orbit.mp4", "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+                     "decoded_frames": 24, "selected_indices": [round(i * 23 / 11) for i in range(12)]}
+    assert list(sample_orbit((store.directory(job) / saved["name"]).read_bytes())) == snapshots
     levels = [Image.open(io.BytesIO(s)).getpixel((32, 32))[0] for s in snapshots]
     assert len(levels) == len(set(levels)) == 12
     assert levels == sorted(levels) and levels[0] < 3 and levels[-1] > 224
@@ -56,7 +67,8 @@ def test_ordered_views_from_one_reference_conditioned_submission(monkeypatch):
 @pytest.mark.parametrize("invalid", [b"unreadable", None])
 def test_incomplete_video_cannot_create_candidate_set(invalid):
     with pytest.raises(ValueError, match="环拍"):
-        list(sample_orbit(invalid if invalid is not None else clip(5)))
+        list(sample_orbit(invalid if invalid is not None else clip(5),
+                          record_source=lambda *_: pytest.fail("Incomplete clip was recorded")))
 
 
 def test_adjacent_matching_uses_verified_pairs_and_actual_feature_counts():
