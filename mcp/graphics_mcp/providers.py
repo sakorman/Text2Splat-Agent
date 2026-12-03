@@ -115,20 +115,34 @@ class Providers:
     def orbit_views(self, spec, reference, checkpoint, *, record_source=None):
         from PIL import Image
         from .orbit import sample_orbit
+        visual_plan = self.settings.text_model == self.settings.vision_model
+        design = spec["object_prompt"]
+        with Image.open(io.BytesIO(reference)) as image:
+            rgb = image.convert("RGB")
+            jpeg = io.BytesIO()
+            rgb.save(jpeg, "JPEG", quality=90)
+            if visual_plan:
+                rgb.thumbnail((384, 384))
+                preview = io.BytesIO()
+                rgb.save(preview, "JPEG", quality=85)
+                design = [
+                    {"type": "text", "text": "从这张实际首帧选取可见的前后两个固定细节。物件规格：" + design},
+                    {"type": "image_url", "image_url": {
+                        "url": "data:image/jpeg;base64," + base64.b64encode(preview.getvalue()).decode()}},
+                ]
+        checkpoint()
         motion = self.chat_json(self.settings.text_model, [
             {"role": "system", "content": '为单个静止文创物件写图生视频提示。返回 JSON {"motion":"60个英文词以内"}。'
              '以 The camera moves 开头，描述相机沿水平圆弧缓慢侧移约35度，'
-             '从第一帧到最后一帧匀速移动，以近处轮廓相对远处纹样的移动表现视差。'
+             '点名一个近处轮廓和一个较远的固定细节，用它们的相对位置变化描述从首帧到末帧的视差。'
+             '物件始终静止，两处细节各自固定在原处。让侧面逐渐显露，镜头匀速，不变焦。'
              '连续相邻视图以约80%共同可见表面为目标，材质、纹样、焦距、距离和照明固定，整件始终入镜。'
              '只描述可见动作，使用普通动词，避免 truck、dolly、crane 等容易被画成道具的词。'
              '画面仅包含原物件与静止背景，单镜头，无文字、叠化或重影。'},
-            {"role": "user", "content": spec["object_prompt"]},
-        ], json_mode=True).get("motion")
+            {"role": "user", "content": design},
+        ], json_mode=not visual_plan).get("motion")
         if not isinstance(motion, str) or not motion.strip():
             raise ProviderError("模型未返回有效环拍运镜提示")
-        with Image.open(io.BytesIO(reference)) as image:
-            jpeg = io.BytesIO()
-            image.convert("RGB").save(jpeg, "JPEG", quality=90)
         checkpoint()
         task = self.post(ZHIPU, "/videos/generations", self.settings.zhipu_key, {
             "model": "cogvideox-flash", "prompt": motion[:1600], "with_audio": False,

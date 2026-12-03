@@ -101,6 +101,8 @@ Creative 与 Web-scan 两个服务只监听 loopback，使用 `/mcp` Streamable 
 
 默认环拍完成解码后，Creative 将供应商返回的视频保存到本机 `GRAPHICS_DATA_DIR/assets/<viewsJobId>/orbit.mp4`。下载上限为 16 MiB。用 `creative_get_job` 查询该多视角子任务，`orbit_source` 包含原文件的 SHA-256、字节数、解码帧数和从 0 开始的抽帧序号。排查失败时可按这些序号从同一视频提取图片，离线比较选帧结果。页面提示中的视图编号从 1 开始，对应送去匹配的 12 张图片。已有任务、未完整解码的视频和本机写入失败的任务可能没有原片记录。
 
+在 `glm-5.3-flash` 配置下，运镜规划请求携带物件规格和实际参考图的缩略图（长边最多 384 像素）。提示要求从图中挑出近处轮廓和较远的可见细节，描述绕行时两者的相对移动。CogVideoX 接收同一张参考图的原尺寸 JPEG。`glm-4.7-flash` 路径使用文字规格规划运镜。实际相机位置由后续 COLMAP 求解。
+
 ## 任务可靠性
 
 - 聊天前端使用 `Idempotency-Key`，相同 key/内容/对话复用消息，冲突返回 400。发送前写入 `sessionStorage` 与 `?chat_request=`；受理后改为 `?chat=`，恢复只调用 GET 消息/会话接口。未确认消息不能被另一条发送悄悄替换；旧生成请求记录仍只读恢复。
