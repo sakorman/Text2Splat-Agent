@@ -95,7 +95,7 @@ function render(job) {
             ? "这个旧任务只生成了图片"
             : "正在生成 3D 模型";
   $("progress-message").textContent = ready
-    ? "模型预览在下方，可滚动查看。"
+    ? job.viewSummary || "模型预览在下方，可滚动查看。"
     : failed
       ? failureMessage(job)
       : job.status === "CONCEPT_READY"

@@ -1,10 +1,13 @@
+import json
 import time
 
 from fastapi.testclient import TestClient
 import pytest
 
 from text2splat.app import create_app
+from text2splat.chat import chat_context
 from text2splat.settings import AgentSettings
+from test_memory import episode
 
 
 class UnconfiguredTools:
@@ -18,6 +21,31 @@ def client(tmp_path):
     app = create_app(AgentSettings(data_dir=tmp_path, poll_interval=.01), UnconfiguredTools())
     with TestClient(app, base_url="http://127.0.0.1") as client:
         yield client
+
+
+def test_view_summary_reaches_restored_job_stream_and_chat_without_rewriting_archive(client):
+    job = episode()
+    job["requestKey"] = "archived"
+    job["result"]["report"] = {
+        "pose_source": "COLMAP", "input_images": 12, "registered_images": 8,
+        "camera_direction_coverage": {
+            "method": "forward_direction_pairwise_angles", "units": "degrees",
+            "registered_views": 8, "max_pairwise_angle_degrees": 3.9, "narrow_coverage": True,
+        },
+        "private_detail": "omit-from-chat",
+    }
+    path = client.app.state.store.directory / (job["id"] + ".json")
+    original = json.dumps(job)
+    path.write_text(original)
+    url = "/api/graphics/jobs/" + job["id"]
+    summary = client.get(url).json()["viewSummary"]
+    assert "8/12" in summary and "3.9°" in summary and "方向集中" in summary
+    assert client.get("/api/graphics/requests/archived").json()["viewSummary"] == summary
+    data = next(line[5:] for line in client.get(url + "/events").text.splitlines() if line.startswith("data:"))
+    assert json.loads(data)["viewSummary"] == summary
+    messages, _ = chat_context({"id": "followup", "message": "背面能看清吗？"}, [], [], job)
+    assert summary in messages[0].content and "omit-from-chat" not in messages[0].content
+    assert path.read_text() == original
 
 
 def test_minimal_static_page_health_and_headers(client):

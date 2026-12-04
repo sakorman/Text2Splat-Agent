@@ -32,6 +32,31 @@ def verified_receipt(job):
         and isinstance(f.get("bytes"), (int, float)) and f["bytes"] > 0 for f in files))
 
 
+def view_summary(job):
+    """Summarize measured camera directions only for a matching, verified result."""
+    if job.get("status") != "READY" or not verified_receipt(job):
+        return None
+    report = job["result"].get("report")
+    if not isinstance(report, dict) or report.get("pose_source") != "COLMAP":
+        return None
+    total, registered = report.get("input_images"), report.get("registered_images")
+    if type(total) is not int or type(registered) is not int or not 0 < registered <= total:
+        return None
+    summary = f"已定位 {registered}/{total} 张视图。"
+    coverage = report.get("camera_direction_coverage")
+    if not isinstance(coverage, dict):
+        return summary
+    angle = coverage.get("max_pairwise_angle_degrees")
+    if (coverage.get("method") != "forward_direction_pairwise_angles" or coverage.get("units") != "degrees"
+            or type(coverage.get("registered_views")) is not int or coverage["registered_views"] != registered
+            or registered < 2 or type(angle) not in (int, float) or not 0 <= angle <= 180):
+        return summary
+    summary += f"相机朝向的最大夹角为 {angle:g}°。"
+    if coverage.get("narrow_coverage") is True:
+        summary += "拍摄方向集中，转到其他角度时细节可能缺失。"
+    return summary
+
+
 def readable_item(item):
     # Older rows inferred verification from a filename alone. Keep the archive
     # intact, but do not repeat that claim until reindexing checks its source.

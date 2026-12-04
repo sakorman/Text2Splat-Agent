@@ -23,10 +23,22 @@ from .tools import McpTools
 from .workflow import Workflow
 from .chat import ChatAgent
 from .generation_mcp import GenerationMCP
+from .memory import view_summary
 
 STATIC = Path(__file__).parent / "static" / "graphics"
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "frame-src http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'; frame-ancestors 'self'")
+
+
+def public_job(job):
+    if job is None:
+        return None
+    # Derive on read so restored jobs use the same evidence as live results.
+    result = job.copy()
+    result.pop("viewSummary", None)
+    if summary := view_summary(job):
+        result["viewSummary"] = summary
+    return result
 
 
 class LocalOnly:
@@ -167,7 +179,7 @@ def create_app(settings=None, tools=None, model=None, chat_model=None, *, port=N
     @app.get("/api/graphics/chats/{cid}")
     async def conversation(cid: str):
         result = app.state.chat.store.conversation(cid)
-        result["latestJob"] = app.state.chat.latest_job(cid)
+        result["latestJob"] = public_job(app.state.chat.latest_job(cid))
         return result
 
     @app.get("/api/graphics/chat/turns/{tid}")
@@ -204,24 +216,25 @@ def create_app(settings=None, tools=None, model=None, chat_model=None, *, port=N
     async def create(body: CreateRequest, request: Request):
         key = request.headers.get("idempotency-key", str(uuid.uuid4()))
         if body.mode == "THREE_D":
-            return await app.state.generation.generate(body.prompt, key, body.parentJobId, prompt_source="user")
+            job = await app.state.generation.generate(body.prompt, key, body.parentJobId, prompt_source="user")
+            return public_job(job)
         return app.state.workflow.submit(body.prompt, body.mode, body.parentJobId, key, prompt_source="user")
 
     @app.get("/api/graphics/jobs")
     async def jobs():
-        return app.state.store.list()[:50]
+        return [public_job(job) for job in app.state.store.list()[:50]]
 
     @app.get("/api/graphics/jobs/{jid}")
     async def job(jid: str):
-        return app.state.store.get(jid)
+        return public_job(app.state.store.get(jid))
 
     @app.get("/api/graphics/requests/{key}")
     async def by_request(key: str):
-        return app.state.store.by_request(key)
+        return public_job(app.state.store.by_request(key))
 
     @app.post("/api/graphics/jobs/{jid}/cancel")
     async def cancel(jid: str):
-        return app.state.workflow.cancel(jid)
+        return public_job(app.state.workflow.cancel(jid))
 
     @app.get("/api/graphics/jobs/{jid}/events")
     async def events(jid: str, request: Request):
@@ -229,7 +242,7 @@ def create_app(settings=None, tools=None, model=None, chat_model=None, *, port=N
 
         async def stream():
             while not await request.is_disconnected():
-                value = app.state.store.get(jid)
+                value = public_job(app.state.store.get(jid))
                 yield f"event:progress\nid:{value['updatedAt']}\ndata:{json.dumps(value, ensure_ascii=False)}\n\n"
                 if value["status"] in TERMINAL:
                     break
