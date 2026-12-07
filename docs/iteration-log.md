@@ -902,3 +902,11 @@ Creative 先生成参考图，再让 GLM 编写运镜提示。此前这一步只
 资料核对于 2026-12-04。COLMAP 的分析工具单独统计已注册图片。其 4.2.1 版发布于 09-29，12-02 主线提交涉及视图图标定。本轮直接读取本机 Web Scan 已有的光轴方向统计。QuantileGS 于 11-16 首发，检索时为 v1。第 4 节使用独立校准图估计新视角渲染误差。当前陶屋使用全部定位图训练，能报告相机方向，背面质量仍需独立验证。[COLMAP 格式](https://colmap.github.io/format.html) · [分析源码](https://github.com/colmap/colmap/blob/5b6208d0fe2927a5840ff2b8207e67cc07f1eab/src/colmap/exe/model.cc) · [发布记录](https://github.com/colmap/colmap/releases/tag/4.2.1) · [QuantileGS](https://arxiv.org/html/2611.21253v1)
 
 基线 c31f46b 的两条分支 CI 均通过。本机 466 项 Python、11 项 Node 测试、浏览器脚本语法和补丁检查通过。隔离工作台用测试任务封装已有陶屋真实报告，1100 和 390 像素宽度均显示 12/12 和 63.4°，没有横向溢出。主管输入包含同一摘要。自动化测试另覆盖方向集中、单位错配、缺失报告、凭据不匹配和事件流恢复。本轮仅回放报告，未调用外部模型。后续待智谱恢复受理，再验收从新描述到可旋转模型的完整耗时。
+
+## 2026-12-07 跨会话追问旧展品的实际视角
+
+新会话此前只能检索到结果类别。现在聊天主管和 ReAct 生成 Agent 共用读取逻辑，按来源 ID 复核最多三条命中经验，沿用当前任务的相机摘要格式。源任务丢失、损坏或回执失配时只在本轮降级。旧索引直接兼容，完整报告和下载地址留在原任务中。
+
+12-07 查阅 [LangChain 长期记忆](https://docs.langchain.com/oss/python/langchain/long-term-memory) 和 [LangGraph Item 源码](https://github.com/langchain-ai/langgraph/blob/1.2.25/libs/checkpoint/langgraph/store/base/__init__.py)。已有任务键足够定位原始证据。[12-01 发布](https://github.com/langchain-ai/langgraph/releases/tag/1.2.25)涉及消息 ID 和流事件，[12-06 提交](https://github.com/langchain-ai/langgraph/commit/c56ad515dfc1d8ebf228aad243cb7c150ada7330)涉及依赖维护，均无需为此升级。[DISCERN](https://arxiv.org/html/2611.15729v1) 于 11-11 首发，检索时仅见 v1。借鉴其读取时核对来源的思路，企业模拟评测与展品任务不同，继续使用 SQLite。
+
+基线 e245836 两分支 CI 通过。本机 467 项 Python 和 11 项 Node 测试通过，覆盖跨会话、重启、来源失配和缺失。临时任务封装已有陶屋报告，主管上下文收到 12/12 和 63.4°，预算减少一个字符时整条退出。验证范围为离线输入和工具调度。后续仍需用新描述实测生成耗时与背面质量。

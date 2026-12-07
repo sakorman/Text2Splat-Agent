@@ -188,7 +188,7 @@ class ChatAgent:
         turn = self.store.get(state["turn_id"])
         self.workflow.memory_call(lambda: self.workflow.memory.capture_explicit_preference(
             turn["message"], turn_id=turn["id"]), None)
-        memories = self.workflow.memory_call(lambda: self.workflow.memory.recall(turn["message"]), [])
+        memories = self.workflow.recall_memories(turn["message"])
         history = self.store.conversation(turn["conversationId"])["turns"]
         messages, stats = chat_context(turn, history, memories, self.latest_job(turn["conversationId"]))
         self.store.update(turn["id"], memorySources=[m["id"] for m in memories], contextStats=stats)

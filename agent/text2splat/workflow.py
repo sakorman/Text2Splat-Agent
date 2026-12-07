@@ -15,7 +15,7 @@ from graphics_mcp.webscan import RECONSTRUCTION_REJECTION_CODES
 
 from .react import ACTIONS, ReActModel
 from .context import prepare_context
-from .memory import MemoryStore
+from .memory import MemoryStore, camera_summary, verified_receipt
 from .store import TERMINAL, valid_id
 from .tools import TemporaryToolFailure, ToolFailure
 
@@ -98,6 +98,22 @@ class Workflow:
             self.memory_available = False
             logging.getLogger(__name__).warning("Local memory unavailable; continuing without this memory operation")
             return default
+
+    def recall_memories(self, prompt, exclude_job_id=None):
+        records = self.memory_call(lambda: self.memory.recall(prompt, exclude_job_id), [])
+        for record in records:
+            if record.get("outcome") != "verified_3d":
+                continue
+            # Resolve only ranked hits, so existing memories use the current source report.
+            try:
+                job = self.store.get(record["source_job_id"])
+            except (KeyError, ValueError, RuntimeError):
+                job = {}
+            if job.get("status") != "READY" or not verified_receipt(job):
+                record.update(outcome="unverified_3d", artifact_verified=False)
+            elif summary := camera_summary(job["result"].get("report")):
+                record["view_summary"] = summary
+        return records
 
     async def close(self):
         if self.worker:
@@ -185,7 +201,7 @@ class Workflow:
         # Only direct user text is a preference command. Chat already captures the original turn.
         if job.get("promptSource") == "user":
             self.memory_call(lambda: self.memory.capture_explicit_preference(job["prompt"], jid), None)
-        recalled = self.memory_call(lambda: self.memory.recall(job["prompt"], jid), [])
+        recalled = self.recall_memories(job["prompt"], jid)
         self.store.update(jid, memorySources=[m["id"] for m in recalled])
         state = State(job_id=jid, prompt=job["prompt"], mode=job["mode"],
                       deadline=time.time() + self.settings.job_timeout, rounds=0, recalled_memories=recalled,

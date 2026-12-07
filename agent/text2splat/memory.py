@@ -36,7 +36,10 @@ def view_summary(job):
     """Summarize measured camera directions only for a matching, verified result."""
     if job.get("status") != "READY" or not verified_receipt(job):
         return None
-    report = job["result"].get("report")
+    return camera_summary(job["result"].get("report"))
+
+
+def camera_summary(report):
     if not isinstance(report, dict) or report.get("pose_source") != "COLMAP":
         return None
     total, registered = report.get("input_images"), report.get("registered_images")

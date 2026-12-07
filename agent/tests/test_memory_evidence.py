@@ -123,12 +123,42 @@ async def test_chat_receives_legacy_memory_as_unverified_without_creating_genera
 
 
 @pytest.mark.asyncio
+async def test_new_chat_resolves_view_evidence_from_source_without_starting_generation(chat_rig):
+    chat, (workflow, store, tools, _) = chat_rig
+    job, _ = store.create("青瓷花瓶", "THREE_D", None, "archived")
+    saved = verified_job()
+    saved["result"]["report"] = dict(pose_source="COLMAP", input_images=12, registered_images=9,
+                                     private_path="/private/report")
+    job = store.update(job["id"], **{k: saved[k] for k in (
+        "status", "referenceSetId", "reconstructionId", "sessionId", "result")})
+    workflow.memory.record_job(job)
+    turn = await send(chat, "之前青瓷花瓶定位了几张？")
+    reference = next(m.content for m in chat.model.history[0] if m.content.startswith("历史参考数据"))
+    item = json.loads(reference.split("\n", 1)[1])[0]
+    assert item["source_job_id"] == job["id"]
+    assert item["view_summary"] == "已定位 9/12 张视图。"
+    assert "private" not in reference
+    assert turn["status"] == "COMPLETED" and turn["jobId"] is None and not tools.calls
+
+    # Simulate a damaged archive. Normal updates protect terminal jobs.
+    path = store.directory / (job["id"] + ".json")
+    path.write_text(json.dumps({**job, "sessionId": "e" * 32}))
+    assert workflow.recall_memories("青瓷花瓶")[0]["outcome"] == "unverified_3d"
+    path.unlink()
+    stale = workflow.recall_memories("青瓷花瓶")[0]
+    assert stale["outcome"] == "unverified_3d" and not stale["artifact_verified"]
+    assert "view_summary" not in stale
+    assert workflow.memory.list()[0]["artifact_verified"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("has_evidence", [True, False])
 async def test_startup_reindexes_terminal_archive_without_replaying_generation(tmp_path, has_evidence):
     store = JobStore(tmp_path)
     try:
         job, _ = store.create("青瓷花瓶", "THREE_D", None, "archived")
         saved = verified_job()
+        saved["result"]["report"] = dict(pose_source="COLMAP", input_images=12, registered_images=9)
         if not has_evidence:
             saved["result"].pop("ply_vertex_count")
         fields = {k: saved[k] for k in ("status", "spec", "referenceSetId", "reconstructionId", "sessionId", "result")}
@@ -140,7 +170,8 @@ async def test_startup_reindexes_terminal_archive_without_replaying_generation(t
             try:
                 await workflow.start()
                 await workflow.queue.join()
-                item = workflow.memory.recall("青瓷花瓶")[0]
+                item = workflow.recall_memories("青瓷花瓶")[0]
+                assert item.get("view_summary") == ("已定位 9/12 张视图。" if has_evidence else None)
                 assert item["artifact_verified"] is has_evidence
                 assert item["outcome"] == ("verified_3d" if has_evidence else "unverified_3d")
                 assert store.get(job["id"]) == job
