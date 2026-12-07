@@ -918,3 +918,9 @@ Web Scan 已限制文件大小和重复名称，Agent 接收回执时却允许�
 12-07 核对 [MCP 工具规范](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) 和 [Python 客户端源码](https://github.com/modelcontextprotocol/python-sdk/blob/c4492554da517f93ddd52b072d9c4d07292f1161/src/mcp/client/session.py)。协议支持结构校验，模型文件唯一性由应用判断。[10-02 发布](https://github.com/modelcontextprotocol/python-sdk/releases/tag/v2.3.0)和 [11-05 类型配置提交](https://github.com/modelcontextprotocol/python-sdk/commit/77001c96f9507be0f4d009b83210a384a5e08bda)无需引入。沿用 [DISCERN](https://arxiv.org/html/2611.15729v1) 读取时复核来源的思路（11-11 首发，检索仅见 v1）。
 
 基线 b9bd168 两分支 CI 通过。472 项 Python、11 项 Node 测试通过，含异常清单和旧任务恢复。离线回放陶屋回执仍为 READY，定位 12/12，最大夹角 63.4°。回执检查只验证保存的数据，链接实时可用性、新描述端到端耗时和视觉质量仍待实测。
+
+## 2026-12-07 创作对话与模型视窗
+
+参考 [Tripo Studio 文生 3D 指南](https://www.tripo3d.ai/product-doc/studio/model-generation/text-to-3d)的描述、模型检查和导出流程。桌面并列展示对话与视窗，手机将视窗置于上方。空闲时的旋纹陶瓶由本地几何绘制，标明为交互示例。任务恢复或开始后隐藏示例，沿用实际任务的进度、取消、待核实提示和已验证产物入口。
+
+本机 Chrome 验证 1280×800 和 390×844 布局、示例旋转、快捷发送及输入法保护。聊天、生成中、取消、READY 和 NEEDS_REVIEW 使用模拟响应。项目 472 项 Python 与 11 项 Node 测试通过。本轮验证界面，未调用外部模型或启动训练。

@@ -4,6 +4,7 @@ import {
 } from "./request-journal.mjs";
 import { readPendingChat, preparePendingChat, clearPendingChat } from "./chat-journal.mjs";
 import { terminal, acceptsJobUpdate } from "./job-updates.mjs";
+import { mountSpecimen } from "./specimen.mjs";
 
 const $ = (id) => document.getElementById(id);
 const stages = {
@@ -72,6 +73,8 @@ function failureMessage(job) {
 }
 function render(job) {
   current = job;
+  $("specimen").hidden = true;
+  $("example-label").hidden = true;
   const done = terminal.has(job.status);
   const failed = ["FAILED", "NEEDS_REVIEW"].includes(job.status);
   const ready = job.status === "READY";
@@ -95,7 +98,7 @@ function render(job) {
             ? "这个旧任务只生成了图片"
             : "正在生成 3D 模型";
   $("progress-message").textContent = ready
-    ? job.viewSummary || "模型预览在下方，可滚动查看。"
+    ? job.viewSummary || "模型已通过产物校验。"
     : failed
       ? failureMessage(job)
       : job.status === "CONCEPT_READY"
@@ -228,6 +231,15 @@ $("prompt").addEventListener("input", () => {
   $("prompt").setCustomValidity("");
   showError("");
 });
+const macKeyboard = /Mac|iPhone|iPad/.test(navigator.platform);
+$("shortcut").textContent = macKeyboard ? "⌘ + Enter" : "Ctrl + Enter";
+$("prompt").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.repeat) return;
+  if ((event.metaKey || event.ctrlKey) && !$("create-button").disabled) {
+    event.preventDefault();
+    $("create-form").requestSubmit();
+  }
+});
 $("create-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (submitting || restoring || pendingTurn) return;
@@ -331,3 +343,4 @@ async function restoreSubmission() {
   }
 }
 await restoreSubmission();
+if (!$("specimen").hidden) mountSpecimen($("vessel"));
