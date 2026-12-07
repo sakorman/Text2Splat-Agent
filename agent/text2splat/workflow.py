@@ -15,7 +15,7 @@ from graphics_mcp.webscan import RECONSTRUCTION_REJECTION_CODES
 
 from .react import ACTIONS, ReActModel
 from .context import prepare_context
-from .memory import MemoryStore, camera_summary, verified_receipt
+from .memory import MemoryStore, artifact_error, public_job
 from .store import TERMINAL, valid_id
 from .tools import TemporaryToolFailure, ToolFailure
 
@@ -106,12 +106,12 @@ class Workflow:
                 continue
             # Resolve only ranked hits, so existing memories use the current source report.
             try:
-                job = self.store.get(record["source_job_id"])
+                job = public_job(self.store.get(record["source_job_id"]))
             except (KeyError, ValueError, RuntimeError):
                 job = {}
-            if job.get("status") != "READY" or not verified_receipt(job):
+            if job.get("status") != "READY":
                 record.update(outcome="unverified_3d", artifact_verified=False)
-            elif summary := camera_summary(job["result"].get("report")):
+            elif summary := job.get("viewSummary"):
                 record["view_summary"] = summary
         return records
 
@@ -533,12 +533,8 @@ class Workflow:
         result = await self.read(state, "webscan_get_result", {"job_id": state["reconstruction_id"]})
         if result.get("job_id") != state["reconstruction_id"] or result.get("session_id") != state["session_id"]:
             raise ToolFailure("重建产物的任务或采集标识不匹配，未采用该结果")
-        count = result.get("ply_vertex_count")
-        if type(count) is not int or count <= 0:
-            raise ToolFailure("缺少 Gaussian PLY 文件结构校验结果，请检查 Web-scan MCP 版本")
-        if not any(isinstance(f, dict) and f.get("name") == "gaussians.ply" and f.get("url")
-                   and isinstance(f.get("bytes"), (int, float)) and f["bytes"] > 0 for f in result.get("files", [])):
-            raise ToolFailure("缺少有效的 Gaussian PLY 产物")
+        if error := artifact_error(result):
+            raise ToolFailure(error)
         self.check(state)
         return {"verified_result": result}
 

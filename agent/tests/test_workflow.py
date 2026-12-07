@@ -227,6 +227,24 @@ async def test_manifest_only_result_cannot_finish_or_be_remembered_as_verified(r
     assert not any(m.get("artifact_verified") for m in workflow.memory.list())
 
 
+@pytest.mark.parametrize("invalid", [{"bytes": True}, {"bytes": 1.5}, {"url": "  "}, {"url": True}])
+async def test_invalid_model_manifest_never_reaches_ready(rig, monkeypatch, invalid):
+    workflow, _, tools, _ = rig
+    original = tools.call
+
+    async def malformed(name, args):
+        result = await original(name, args)
+        if name == "webscan_get_result":
+            result["files"][0].update(invalid)
+        return result
+
+    monkeypatch.setattr(tools, "call", malformed)
+    job = await complete(workflow)
+    assert job["status"] == "FAILED" and "PLY" in job["message"]
+    assert "result" not in job and tools.calls["webscan_start_reconstruction"] == 1
+    assert not any(item.get("artifact_verified") for item in workflow.memory.list())
+
+
 async def test_idempotency_conflict_and_terminal_immutability(rig):
     workflow, store, tools, _ = rig
     job = await complete(workflow)

@@ -4,7 +4,7 @@ import json
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 import pytest
 
-from text2splat.memory import MemoryStore, view_summary
+from text2splat.memory import MemoryStore, public_job
 from text2splat.settings import AgentSettings
 from text2splat.store import JobStore
 from text2splat.workflow import Workflow
@@ -22,24 +22,24 @@ def verified_job():
 
 def test_view_summary_requires_verified_job_and_consistent_measurements():
     job = verified_job()
-    assert view_summary(job) is None
+    assert public_job(job).get("viewSummary") is None
     report = {"pose_source": "COLMAP", "input_images": 12, "registered_images": 9}
     job["result"]["report"] = report
     counts = "已定位 9/12 张视图。"
-    assert view_summary(job) == counts
+    assert public_job(job).get("viewSummary") == counts
     coverage = {"method": "forward_direction_pairwise_angles", "units": "degrees",
                 "registered_views": 9, "max_pairwise_angle_degrees": 63.4, "narrow_coverage": False}
     report["camera_direction_coverage"] = coverage
-    assert view_summary(job) == counts + "相机朝向的最大夹角为 63.4°。"
+    assert public_job(job).get("viewSummary") == counts + "相机朝向的最大夹角为 63.4°。"
     for invalid in ({"units": "radians"}, {"registered_views": 8}, {"method": "planned"},
                     {"max_pairwise_angle_degrees": True}, {"max_pairwise_angle_degrees": 181},
                     {"max_pairwise_angle_degrees": float("nan")}):
         report["camera_direction_coverage"] = {**coverage, **invalid, "narrow_coverage": True}
-        assert view_summary(job) == counts
-    assert view_summary({**job, "status": "NEEDS_REVIEW"}) is None
-    assert view_summary({**job, "sessionId": "f" * 32}) is None
+        assert public_job(job).get("viewSummary") == counts
+    assert public_job({**job, "status": "NEEDS_REVIEW"}).get("viewSummary") is None
+    assert public_job({**job, "sessionId": "f" * 32}).get("viewSummary") is None
     report["registered_images"] = 13
-    assert view_summary(job) is None
+    assert public_job(job).get("viewSummary") is None
 
 
 def seed_legacy(memory, job):

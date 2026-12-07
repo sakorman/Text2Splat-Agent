@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .chat_store import ChatStore
 from .context import fit_memories, size
-from .memory import view_summary
+from .memory import public_job
 from .react import ReActModel
 from .store import TERMINAL
 from .tools import ToolFailure
@@ -50,9 +50,10 @@ def chat_context(turn, previous, memories, job, budget=12000):
     """Bound full conversational turns; preserve this request and current job facts."""
     previous = [t for t in previous if t["id"] != turn["id"] and t["status"] in {"COMPLETED", "FAILED"}]
     current = HumanMessage(turn["message"])
+    job = public_job(job)
     facts = {"current_generation": {k: job.get(k) for k in ("id", "status", "message", "prompt")} if job else None,
              "generation_requires_explicit_request": True}
-    if job and (summary := view_summary(job)):
+    if job and (summary := job.get("viewSummary")):
         facts["current_generation"]["viewSummary"] = summary
 
     def build(retained, excerpts=(), records=()):

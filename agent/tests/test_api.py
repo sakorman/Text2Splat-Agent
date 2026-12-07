@@ -48,6 +48,22 @@ def test_view_summary_reaches_restored_job_stream_and_chat_without_rewriting_arc
     assert path.read_text() == original
 
 
+def test_ambiguous_archived_model_needs_review_in_api_and_chat(client):
+    job = episode()
+    job["result"]["files"].append(dict(job["result"]["files"][0]))
+    job["viewSummary"] = "stale"
+    path = client.app.state.store.directory / (job["id"] + ".json")
+    original = json.dumps(job)
+    path.write_text(original)
+    restored = client.get("/api/graphics/jobs/" + job["id"]).json()
+    assert restored["status"] == "NEEDS_REVIEW"
+    assert "result" not in restored and "viewSummary" not in restored
+    messages, _ = chat_context({"id": "check", "message": "完成了吗？"}, [], [], job)
+    facts = json.loads(messages[0].content.split("\n", 1)[1])["current_generation"]
+    assert facts["status"] == "NEEDS_REVIEW" and "viewSummary" not in facts
+    assert path.read_text() == original
+
+
 def test_minimal_static_page_health_and_headers(client):
     page = client.get("/graphics/")
     assert page.status_code == 200

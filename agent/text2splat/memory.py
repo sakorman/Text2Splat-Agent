@@ -11,7 +11,7 @@ from .store import now, valid_id
 STOP = {"一个", "生成", "模型", "测试", "物件", "希望", "想要", "请帮", "创建", "任务", "这个",
         "记住", "我的", "偏好", "喜欢", "以后",
         "the", "a", "an", "create", "generate", "model", "please", "test", "remember", "that", "i", "prefer", "like"}
-VERIFICATION_VERSION = 1
+VERIFICATION_VERSION = 2
 
 
 def verified_receipt(job):
@@ -26,17 +26,37 @@ def verified_receipt(job):
             return False
         if result.get(receipt) != identifier:
             return False
-    count, files = result.get("ply_vertex_count"), result.get("files")
-    return (type(count) is int and count > 0 and isinstance(files, list) and any(
-        isinstance(f, dict) and f.get("name") == "gaussians.ply" and f.get("url")
-        and isinstance(f.get("bytes"), (int, float)) and f["bytes"] > 0 for f in files))
+    return artifact_error(result) is None
 
 
-def view_summary(job):
-    """Summarize measured camera directions only for a matching, verified result."""
-    if job.get("status") != "READY" or not verified_receipt(job):
+def artifact_error(result):
+    count = result.get("ply_vertex_count")
+    if type(count) is not int or count <= 0:
+        return "缺少 Gaussian PLY 文件结构校验结果，请检查 Web-scan MCP 版本"
+    files = result.get("files")
+    if not isinstance(files, list) or not all(isinstance(f, dict) for f in files):
+        return "Gaussian PLY 产物清单格式无效"
+    models = [f for f in files if f.get("name") == "gaussians.ply"]
+    if len(models) != 1:
+        return "产物清单需要唯一的 Gaussian PLY 文件"
+    size, url = models[0].get("bytes"), models[0].get("url")
+    if type(size) is not int or size <= 0 or not isinstance(url, str) or not url.strip():
+        return "缺少有效的 Gaussian PLY 产物"
+    return None
+
+
+def public_job(job):
+    if job is None:
         return None
-    return camera_summary(job["result"].get("report"))
+    result = job.copy()
+    result.pop("viewSummary", None)
+    if job.get("status") == "READY":
+        if not verified_receipt(job):
+            result.pop("result", None)
+            result.update(status="NEEDS_REVIEW", message="存档中的 3D 产物凭据不完整或不匹配，请核对重建结果。")
+        elif summary := camera_summary(job["result"].get("report")):
+            result["viewSummary"] = summary
+    return result
 
 
 def camera_summary(report):

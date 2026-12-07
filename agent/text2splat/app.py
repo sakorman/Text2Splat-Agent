@@ -23,22 +23,11 @@ from .tools import McpTools
 from .workflow import Workflow
 from .chat import ChatAgent
 from .generation_mcp import GenerationMCP
-from .memory import view_summary
+from .memory import public_job
 
 STATIC = Path(__file__).parent / "static" / "graphics"
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "frame-src http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'self'; frame-ancestors 'self'")
-
-
-def public_job(job):
-    if job is None:
-        return None
-    # Derive on read so restored jobs use the same evidence as live results.
-    result = job.copy()
-    result.pop("viewSummary", None)
-    if summary := view_summary(job):
-        result["viewSummary"] = summary
-    return result
 
 
 class LocalOnly:

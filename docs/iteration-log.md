@@ -910,3 +910,11 @@ Creative 先生成参考图，再让 GLM 编写运镜提示。此前这一步只
 12-07 查阅 [LangChain 长期记忆](https://docs.langchain.com/oss/python/langchain/long-term-memory) 和 [LangGraph Item 源码](https://github.com/langchain-ai/langgraph/blob/1.2.25/libs/checkpoint/langgraph/store/base/__init__.py)。已有任务键足够定位原始证据。[12-01 发布](https://github.com/langchain-ai/langgraph/releases/tag/1.2.25)涉及消息 ID 和流事件，[12-06 提交](https://github.com/langchain-ai/langgraph/commit/c56ad515dfc1d8ebf228aad243cb7c150ada7330)涉及依赖维护，均无需为此升级。[DISCERN](https://arxiv.org/html/2611.15729v1) 于 11-11 首发，检索时仅见 v1。借鉴其读取时核对来源的思路，企业模拟评测与展品任务不同，继续使用 SQLite。
 
 基线 e245836 两分支 CI 通过。本机 467 项 Python 和 11 项 Node 测试通过，覆盖跨会话、重启、来源失配和缺失。临时任务封装已有陶屋报告，主管上下文收到 12/12 和 63.4°，预算减少一个字符时整条退出。验证范围为离线输入和工具调度。后续仍需用新描述实测生成耗时与背面质量。
+
+## 2026-12-07 统一生成与恢复时的产物校验
+
+Web Scan 已限制文件大小和重复名称，Agent 接收回执时却允许布尔值、小数、空白地址和重复模型。现在生成与记忆共用校验，旧索引按版本 2 从源任务复核。页面与主管读取同一份结果，失配的旧成功记录显示待核实，原档保留。
+
+12-07 核对 [MCP 工具规范](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) 和 [Python 客户端源码](https://github.com/modelcontextprotocol/python-sdk/blob/c4492554da517f93ddd52b072d9c4d07292f1161/src/mcp/client/session.py)。协议支持结构校验，模型文件唯一性由应用判断。[10-02 发布](https://github.com/modelcontextprotocol/python-sdk/releases/tag/v2.3.0)和 [11-05 类型配置提交](https://github.com/modelcontextprotocol/python-sdk/commit/77001c96f9507be0f4d009b83210a384a5e08bda)无需引入。沿用 [DISCERN](https://arxiv.org/html/2611.15729v1) 读取时复核来源的思路（11-11 首发，检索仅见 v1）。
+
+基线 b9bd168 两分支 CI 通过。472 项 Python、11 项 Node 测试通过，含异常清单和旧任务恢复。离线回放陶屋回执仍为 READY，定位 12/12，最大夹角 63.4°。回执检查只验证保存的数据，链接实时可用性、新描述端到端耗时和视觉质量仍待实测。
