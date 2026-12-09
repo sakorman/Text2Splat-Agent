@@ -184,6 +184,7 @@ curl http://127.0.0.1:8080/api/graphics/jobs \
 | POST | `/api/graphics/chat` | `message`（1–2000 字）、可选 `conversationId`；正常聊天或模型自主委派 |
 | GET | `/api/graphics/chats/{id}` | 当前对话全部消息与最新关联生成任务 |
 | GET | `/api/graphics/chat/turns/{id}` | 消息状态、回复、可选委派来源和 jobId |
+| GET | `/api/graphics/chat/turns/{id}/events` | SSE，事件名 `turn`，即时推送消息状态与回复 |
 | GET | `/api/graphics/chat/requests/{key}` | 只读恢复已受理消息，不调用模型或生成 |
 | POST | `/api/graphics/jobs` | `prompt`、`mode`（`CONCEPT` / `THREE_D`）、可选 `parentJobId` |
 | GET | `/api/graphics/jobs` | 最近 50 个任务 |

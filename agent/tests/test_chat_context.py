@@ -83,3 +83,20 @@ def test_failed_turn_excerpt_does_not_invent_a_completed_answer():
 def test_current_message_is_never_truncated_to_fit():
     with pytest.raises(ToolFailure, match="当前消息和必要状态"):
         chat_context(turn("current", "当前要求" * 500), [], [], None, budget=1000)
+
+
+def test_current_generation_includes_stage_review_and_generated_views_when_present():
+    job = dict(
+        id="a" * 32,
+        status="NEEDS_REVIEW",
+        stage="review",
+        message="部分视图纹理变化",
+        prompt="青瓷小鸟",
+        review={"consistent": False, "reason": "第 5 张视图翅膀花纹偏移"},
+        viewAssets=[{"url": f"/api/graphics/assets/{'b' * 32}/{i:02d}.png"} for i in range(12)],
+    )
+    messages, _ = chat_context(turn("current", "为什么失败了？"), [], [], job)
+    facts = json.loads(messages[0].content.split("\n", 1)[1])["current_generation"]
+    assert facts["stage"] == "review"
+    assert facts["review"] == {"consistent": False, "reason": "第 5 张视图翅膀花纹偏移"}
+    assert facts["generatedViews"] == 12

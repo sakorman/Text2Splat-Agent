@@ -175,6 +175,31 @@ def create_app(settings=None, tools=None, model=None, chat_model=None, *, port=N
     async def turn(tid: str):
         return app.state.chat.store.get(tid)
 
+    @app.get("/api/graphics/chat/turns/{tid}/events")
+    async def turn_events(tid: str, request: Request):
+        app.state.chat.store.get(tid)
+
+        async def stream():
+            event = app.state.chat.watch_turn(tid)
+            try:
+                last_stamp = None
+                while not await request.is_disconnected():
+                    event.clear()
+                    value = app.state.chat.store.get(tid)
+                    stamp = (value["status"], value["updatedAt"])
+                    if stamp != last_stamp:
+                        last_stamp = stamp
+                        yield f"event:turn\nid:{value['updatedAt']}\ndata:{json.dumps(value, ensure_ascii=False)}\n\n"
+                    if value["status"] in {"COMPLETED", "FAILED"}:
+                        break
+                    try:
+                        await asyncio.wait_for(event.wait(), timeout=1.0)
+                    except TimeoutError:
+                        pass
+            finally:
+                app.state.chat.unwatch_turn(tid, event)
+        return StreamingResponse(stream(), media_type="text/event-stream")
+
     @app.get("/api/graphics/chat/requests/{key}")
     async def chat_request(key: str):
         return app.state.chat.store.by_request(key)

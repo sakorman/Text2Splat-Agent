@@ -71,7 +71,7 @@ export function mountSpecimen(canvas) {
     ctx.save();
     ctx.translate(cx, base);
     ctx.scale(scale, scale * .22);
-    // A stationary ground grid gives the object a scale and a contact plane.
+    // A subtle turntable ring and ticks rotate with yaw so drag/key motion is unmistakable.
     ctx.lineWidth = .003;
     ctx.strokeStyle = "rgba(206,207,218,.12)";
     ctx.beginPath();
@@ -79,6 +79,17 @@ export function mountSpecimen(canvas) {
       const shift = i * .48;
       ctx.moveTo(shift - 3, -3); ctx.lineTo(shift + 3, 3);
       ctx.moveTo(shift + 3, -3); ctx.lineTo(shift - 3, 3);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255,194,144,.22)";
+    ctx.lineWidth = .006;
+    ctx.beginPath();
+    ctx.arc(0, 0, .74, 0, TAU);
+    for (let k = 0; k < 12; k++) {
+      const a = yaw + (TAU * k) / 12;
+      const inner = k % 3 === 0 ? .64 : .69;
+      ctx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
+      ctx.lineTo(Math.cos(a) * .74, Math.sin(a) * .74);
     }
     ctx.stroke();
     const shadow = ctx.createRadialGradient(0, 0, .12, 0, 0, .82);

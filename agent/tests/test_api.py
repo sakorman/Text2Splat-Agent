@@ -71,12 +71,28 @@ def test_minimal_static_page_health_and_headers(client):
     assert page.text.count("<textarea") == 1 and page.text.count('type="submit"') == 1
     assert page.headers["x-content-type-options"] == "nosniff"
     assert page.headers["cache-control"] == "no-cache"
-    for name in ("studio.js", "studio.css", "request-journal.mjs", "job-updates.mjs"):
+    for name in ("studio.js", "studio.css", "request-journal.mjs", "job-updates.mjs", "markdown.mjs"):
         assert client.get("/graphics/" + name).status_code == 200
     health = client.get("/api/graphics/health")
     assert health.json()["engine"] == "langgraph" and health.json()["tool_framework"] == "langchain"
     assert health.json()["agent_loop"] == "react" and health.json()["max_decisions"] == 12
     assert health.headers["cache-control"] == "no-store"
+
+
+def test_health_surfaces_downstream_tool_failure_message(tmp_path):
+    from text2splat.tools import TemporaryToolFailure
+
+    class DownWebscanTools:
+        async def call(self, name, args):
+            if name == "webscan_health":
+                raise TemporaryToolFailure("无法连接本地 web-scan，请启动服务后重试；不会切换云端 GPU")
+            return {"configured": True, "worker_running": True}
+
+    app = create_app(AgentSettings(data_dir=tmp_path, poll_interval=.01), DownWebscanTools())
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        webscan = client.get("/api/graphics/health").json()["webscan"]
+        assert webscan["available"] is False
+        assert "无法连接本地 web-scan" in webscan["message"]
 
 
 @pytest.mark.parametrize("body", [{"prompt": " "}, {"prompt": "短"}, {"prompt": "a" * 2001},

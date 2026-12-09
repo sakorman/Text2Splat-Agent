@@ -149,6 +149,8 @@ class Workflow:
         for name in ("creative", "webscan"):
             try:
                 result[name] = await self.tools.call(name + "_health", {})
+            except ToolFailure as exc:
+                result[name] = {"available": False, "message": str(exc)[:400]}
             except Exception:
                 result[name] = {"available": False, "message": "本地 MCP 服务暂不可用"}
         return result
@@ -284,6 +286,8 @@ class Workflow:
         job = self.store.get(state["job_id"])
         return {"mode": state["mode"], "allowed_actions": self.allowed_actions(state),
                 "remaining_decisions": self.MAX_ROUNDS - state["rounds"],
+                "stage": job.get("stage", ""),
+                "generated_views": len(job.get("viewAssets") or []),
                 "reference_ready": bool(state.get("reference_id")), "views_reviewed": bool(state.get("views_id")),
                 "imported": bool(state.get("session_id")), "reconstruction_succeeded": bool(state.get("reconstruction_done")),
                 "artifact_verified": bool(state.get("verified_result")),

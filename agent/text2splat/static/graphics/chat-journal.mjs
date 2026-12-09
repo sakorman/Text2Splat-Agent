@@ -27,3 +27,9 @@ export function preparePendingChat(storage, body) {
 export function clearPendingChat(storage, key) {
   if (readPendingChat(storage)?.key === key) storage.removeItem(storageKey);
 }
+export function discardPendingChat(storage) {
+  storage.removeItem(storageKey);
+}
+export function isDeterministicChatRejection(status) {
+  return Number.isInteger(status) && status >= 400 && status < 500 && status !== 408 && status !== 429;
+}

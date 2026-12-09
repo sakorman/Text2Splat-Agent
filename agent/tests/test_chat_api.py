@@ -70,6 +70,21 @@ def test_chat_same_origin_and_unknown_conversation(chat_client):
 def test_chat_without_key_reports_configuration_and_never_falls_back_to_generation(tmp_path):
     app = create_app(AgentSettings(data_dir=tmp_path, zhipu_key=''), FakeTools(), FakeModel())
     with TestClient(app, base_url='http://127.0.0.1') as client:
-        turn = finish(client, client.post('/api/graphics/chat', json={'message': '你好'}).json())
+        turn = finish(client, client.post('/api/graphics/chat', json={'message': '记住我的偏好：哑光青瓷。\n你好'}).json())
         assert turn['status'] == 'FAILED' and 'ZHIPU_API_KEY' in turn['assistant']
         assert client.get('/api/graphics/jobs').json() == []
+        assert client.get('/api/graphics/memories').json() == []
+
+
+def test_chat_turn_sse_and_captured_preference_receipt(chat_client):
+    client, _ = chat_client
+    accepted = client.post('/api/graphics/chat', json={'message': '记住我的偏好：哑光青瓷。\n聊聊小鸟'})
+    assert accepted.status_code == 202
+    tid = accepted.json()['id']
+    events = client.get(f'/api/graphics/chat/turns/{tid}/events')
+    assert events.status_code == 200
+    assert events.headers['content-type'].startswith('text/event-stream')
+    assert 'event:turn' in events.text
+    done = finish(client, accepted.json())
+    assert done['status'] == 'COMPLETED'
+    assert done['capturedPreference'] == {'id': 'pref:explicit-description', 'value': '哑光青瓷'}

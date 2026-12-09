@@ -11,13 +11,33 @@
   </head>
   <body>
     <header class="masthead">
-      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-      <strong>造物方舟</strong><span class="brand-note">Text2Splat Agent</span>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <strong>造物方舟</strong><span class="brand-note">Text2Splat Agent</span>
+      </div>
+      <div class="masthead-actions">
+        <span id="health-pill" class="health-pill" hidden></span>
+        <button id="memory-button" class="header-button" type="button" aria-expanded="false" aria-controls="memory-panel">记忆</button>
+        <button id="new-chat-button" class="header-button" type="button" hidden>新对话</button>
+      </div>
     </header>
+    <aside id="memory-panel" class="memory-panel" aria-label="长期记忆" hidden>
+      <div class="memory-head">
+        <h2>长期记忆</h2>
+        <button id="memory-close" class="text-button" type="button">关闭</button>
+      </div>
+      <p class="memory-hint">在消息首行输入「记住我的偏好：哑光青瓷。」即可保存个人偏好，删掉后重启不会恢复。</p>
+      <div id="memory-list" class="memory-list"></div>
+    </aside>
     <main class="workspace">
       <section class="dialogue" aria-labelledby="panel-title">
         <h1 id="panel-title">创作对话</h1>
         <p class="intro">先聊设计，或直接描述你想生成的 3D 物件。</p>
+        <div id="starter-chips" class="starter-chips" aria-label="示例提示">
+          <button class="chip" type="button" data-prompt="先聊聊浅青釉陶瓷小鸟适合什么造型和羽纹细节？">青瓷小鸟造型建议</button>
+          <button class="chip" type="button" data-prompt="我想设计一个哑光卷草纹青瓷花瓶，帮我细化轮廓和纹样方案。">哑光卷草纹花瓶</button>
+          <button class="chip" type="button" data-prompt="帮我构思一件带木纹细节的熊猫木雕摆件，适合 3D 环拍重建。">熊猫木雕摆件</button>
+        </div>
         <div id="conversation" class="conversation" aria-label="当前对话" role="log" aria-live="polite" hidden></div>
         <form id="create-form">
           <label for="prompt">你的描述</label>
@@ -30,21 +50,41 @@
             </div>
           </div>
           <p class="form-error" id="form-error" role="alert" hidden></p>
+          <div class="pending-actions" id="pending-actions" hidden>
+            <button id="retry-pending-button" class="text-button" type="button">重试原消息</button>
+            <button id="discard-pending-button" class="text-button" type="button">放弃未确认消息</button>
+          </div>
         </form>
       </section>
       <section class="stage" aria-label="模型视窗">
         <div class="stage-head"><h2>模型视窗</h2><span id="example-label">交互示例</span></div>
         <figure id="specimen" class="specimen">
           <canvas id="vessel" tabindex="0" role="img" aria-label="旋纹陶瓶示例，左右拖动或按左右方向键旋转">旋纹陶瓶示例</canvas>
-          <figcaption><strong>旋纹陶瓶</strong><span>拖动旋转</span></figcaption>
+          <figcaption><strong>旋纹陶瓶</strong><span>拖动或按 ← / → 旋转</span></figcaption>
         </figure>
         <section class="progress" id="progress-panel" hidden aria-label="生成进度" aria-live="polite" aria-atomic="true">
-          <span class="progress-mark" aria-hidden="true"></span>
-          <div class="progress-copy">
-            <h2 id="progress-title"></h2><p id="progress-message"></p>
-            <p id="appearance-note" hidden></p><p id="stream-note" hidden></p>
+          <div class="progress-head">
+            <span class="progress-mark" aria-hidden="true"></span>
+            <h2 id="progress-title"></h2>
+            <button id="cancel-button" class="text-button" type="button">取消生成</button>
           </div>
-          <button id="cancel-button" class="text-button" type="button">取消生成</button>
+          <ol class="stage-steps" id="stage-steps" aria-label="生成阶段" hidden>
+            <li data-step="0">规划</li>
+            <li data-step="1">参考图</li>
+            <li data-step="2">多视角</li>
+            <li data-step="3">重建</li>
+            <li data-step="4">校验</li>
+          </ol>
+          <div class="progress-copy">
+            <p id="progress-message"></p>
+            <p id="progress-detail" hidden></p>
+            <p id="appearance-note" hidden></p>
+            <p id="stream-note" hidden></p>
+          </div>
+          <details id="assets-drawer" class="assets-drawer" hidden>
+            <summary id="assets-summary">查看生成的参考图与候选视图</summary>
+            <div id="assets-grid" class="assets-grid"></div>
+          </details>
         </section>
         <section class="result" id="result" hidden aria-label="生成的 3D 模型">
           <iframe id="viewer" title="3D 模型，可拖动旋转" allow="fullscreen" hidden></iframe>
