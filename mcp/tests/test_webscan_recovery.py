@@ -204,3 +204,16 @@ def test_recovery_uses_the_persisted_parameters_not_a_new_default(service):
     assert recovered["job_id"] == service.job_id
     assert recovered["config"] == original_config
     assert len(service.posts) == 1
+
+
+def test_start_supports_high_quality_preset_and_rejects_unknown_preset(service):
+    service.response_mode = "success"
+    with pytest.raises(ValueError, match="fast 或 high"):
+        service.adapter().start(service.session_id, "bad-quality", quality="ultra")
+    assert service.posts == []
+
+    result = service.adapter().start(service.session_id, "high-req", quality="high")
+    assert result["job_id"] == service.job_id
+    assert service.posts[0]["steps"] == 7000
+    assert service.posts[0]["resolution"] == 1024
+    assert service.posts[0]["max_points"] == 300000

@@ -24,6 +24,7 @@ class State(TypedDict, total=False):
     job_id: str
     prompt: str
     mode: str
+    quality: str
     deadline: float
     reference_id: str
     views_id: str
@@ -123,8 +124,9 @@ class Workflow:
             except asyncio.CancelledError:
                 pass  # Durable intent remains for the next startup's reconciliation.
 
-    def submit(self, prompt, mode, parent, key, *, prompt_source="delegated"):
-        job, created = self.store.create(prompt, mode, parent, key, prompt_source=prompt_source)
+    def submit(self, prompt, mode, parent, key, *, prompt_source="delegated", quality="fast", initial_fields=None):
+        job, created = self.store.create(prompt, mode, parent, key, prompt_source=prompt_source,
+                                         quality=quality, initial_fields=initial_fields)
         if created:
             self.queue.put_nowait(("run", job["id"]))
         return job
@@ -205,12 +207,22 @@ class Workflow:
             self.memory_call(lambda: self.memory.capture_explicit_preference(job["prompt"], jid), None)
         recalled = self.recall_memories(job["prompt"], jid)
         self.store.update(jid, memorySources=[m["id"] for m in recalled])
-        state = State(job_id=jid, prompt=job["prompt"], mode=job["mode"],
+        state = State(job_id=jid, prompt=job["prompt"], mode=job["mode"], quality=job.get("quality", "fast"),
                       deadline=time.time() + self.settings.job_timeout, rounds=0, recalled_memories=recalled,
                       messages=[HumanMessage(json.dumps({"description": job["prompt"], "mode": job["mode"]}, ensure_ascii=False))])
+        if job.get("referenceSetId"):
+            state["reference_id"] = job["referenceSetId"]
+        if job.get("viewsSetId"):
+            state["views_id"] = job["viewsSetId"]
+        if job.get("sessionId"):
+            state["session_id"] = job["sessionId"]
         try:
-            await self.graph.ainvoke(state, {"configurable": {"thread_id": jid},
-                                            "recursion_limit": 2 * self.MAX_ROUNDS + 5}, durability="sync")
+            local_ready = bool(state.get("views_id") or state.get("session_id"))
+            if local_ready and isinstance(self.model, ReActModel) and not self.model.settings.zhipu_key:
+                await self._run_local_pipeline(state)
+            else:
+                await self.graph.ainvoke(state, {"configurable": {"thread_id": jid},
+                                                "recursion_limit": 2 * self.MAX_ROUNDS + 5}, durability="sync")
         except Cancelled:
             await self.finish_cancel(jid)
         except Exception as exc:
@@ -219,6 +231,18 @@ class Workflow:
             else:
                 await self.fail(jid, str(exc)[:800] if isinstance(exc, ToolFailure) else
                                 "本地任务未完成，请检查服务和磁盘空间")
+
+    async def _run_local_pipeline(self, state):
+        """Run verified local reconstruction steps directly when images/session are already local and no LLM key is set."""
+        self.store.update(state["job_id"], agentLoop="local_pipeline")
+        await self.preflight(state)
+        if not state.get("session_id"):
+            state.update(await self.import_views(state))
+        state.update(await self.start_reconstruction(state))
+        await self.wait_reconstruction(state)
+        state["reconstruction_done"] = True
+        state.update(await self.validate_result(state))
+        await self.finish(state)
 
     async def fail(self, jid, message):
         job = self.store.get(jid)
@@ -436,19 +460,22 @@ class Workflow:
             health = await self.tools.call("webscan_health", {})
             if not health.get("available") or not health.get("brush_available"):
                 raise ToolFailure("请先启动本地 web-scan 并安装 Brush，再尝试 3D 重建")
-        provider = await self.tools.call("creative_health", {})
-        if provider.get("configured") is not True:
-            # Older Creative servers reported only whether the Zhipu key was set.
-            if provider.get("configured") is False and "configuration_error" not in provider:
-                raise ToolFailure(GENERATION_CONFIG_ERRORS["missing_zhipu_key"])
-            code = provider.get("configuration_error")
-            if isinstance(code, str) and code in GENERATION_CONFIG_ERRORS:
-                raise ToolFailure(GENERATION_CONFIG_ERRORS[code])
-            raise ToolFailure("请检查本地 Creative MCP 的生图配置并重启服务")
-        if provider.get("worker_running") is False:
-            raise ToolFailure("图片 MCP 工作线程未运行，请重启 Creative MCP 服务后再生成")
-        self.check(state)
-        self.store.update(state["job_id"], provider=provider)
+        if not state.get("views_id") and not state.get("session_id"):
+            provider = await self.tools.call("creative_health", {})
+            if provider.get("configured") is not True:
+                # Older Creative servers reported only whether the Zhipu key was set.
+                if provider.get("configured") is False and "configuration_error" not in provider:
+                    raise ToolFailure(GENERATION_CONFIG_ERRORS["missing_zhipu_key"])
+                code = provider.get("configuration_error")
+                if isinstance(code, str) and code in GENERATION_CONFIG_ERRORS:
+                    raise ToolFailure(GENERATION_CONFIG_ERRORS[code])
+                raise ToolFailure("请检查本地 Creative MCP 的生图配置并重启服务")
+            if provider.get("worker_running") is False:
+                raise ToolFailure("图片 MCP 工作线程未运行，请重启 Creative MCP 服务后再生成")
+            self.check(state)
+            self.store.update(state["job_id"], provider=provider)
+        else:
+            self.check(state)
         return {}
 
     async def reference(self, state, design_hint=""):
@@ -474,6 +501,8 @@ class Workflow:
                 fields["viewAssets" if views else "referenceAssets"] = result["assets"]
             if result.get("review") is not None:
                 fields["review"] = result["review"]
+            if result.get("adjacent_overlap") is not None:
+                fields["adjacentOverlap"] = result["adjacent_overlap"]
             self.store.update(state["job_id"], **fields)
             status = result.get("status")
             if status == "succeeded":
@@ -511,8 +540,11 @@ class Workflow:
 
     async def start_reconstruction(self, state):
         self.stage(state, "RECONSTRUCTING", "queued", "等待本地重建")
+        args = {"session_id": state["session_id"]}
+        if state.get("quality") == "high":
+            args["quality"] = "high"
         jid = await self.submit_once(state, "trainRequest", "webscan_start_reconstruction",
-                                     {"session_id": state["session_id"]}, "webscan_get_request", "job_id")
+                                     args, "webscan_get_request", "job_id")
         return {"reconstruction_id": jid}
 
     async def wait_reconstruction(self, state):

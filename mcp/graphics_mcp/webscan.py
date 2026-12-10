@@ -9,6 +9,11 @@ from .store import Store, valid_id
 
 RECONSTRUCTION_CONFIG = {"backend": "brush", "steps": 3000, "resolution": 512, "max_points": 150000,
                          "camera_mode": "auto", "evaluation_mode": "all"}
+RECONSTRUCTION_PRESETS = {
+    "fast": dict(RECONSTRUCTION_CONFIG),
+    "high": {"backend": "brush", "steps": 7000, "resolution": 1024, "max_points": 300000,
+             "camera_mode": "auto", "evaluation_mode": "all"},
+}
 TEMPORARY_STATUS_CODES = {408, 429, 500, 502, 503, 504}
 RECONSTRUCTION_REJECTION_CODES = frozenset({409, 422})
 
@@ -136,11 +141,13 @@ class Webscan:
             orders.add(index)
         return capture, orders
 
-    def start(self, session_id, request_id):
+    def start(self, session_id, request_id, quality="fast"):
         valid_id(session_id)
         if not 1 <= len(request_id) <= 160:
             raise ValueError("无效请求标识")
-        config = dict(RECONSTRUCTION_CONFIG)
+        if quality not in RECONSTRUCTION_PRESETS:
+            raise ValueError("训练质量预设仅支持 fast 或 high")
+        config = dict(RECONSTRUCTION_PRESETS[quality])
         with self.lock:
             key = "train:" + request_id
             linked = self.store.link(key)

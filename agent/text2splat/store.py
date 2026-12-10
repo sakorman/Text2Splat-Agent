@@ -82,16 +82,19 @@ class JobStore:
                 return job
         raise KeyError("尚未找到这个提交对应的任务")
 
-    def create(self, prompt, mode, parent_id, key, *, prompt_source="delegated"):
+    def create(self, prompt, mode, parent_id, key, *, prompt_source="delegated", quality="fast", initial_fields=None):
         valid_key(key)
         if not isinstance(prompt, str) or not 2 <= len(prompt.strip()) <= 2000 or mode not in {"CONCEPT", "THREE_D"}:
             raise ValueError("请提供 2–2000 字描述和有效的生成模式")
+        if quality not in {"fast", "high"}:
+            raise ValueError("训练质量预设仅支持 fast 或 high")
         prompt, parent_id = prompt.strip(), parent_id or ""
         with self.mutex:
             jobs = self.list()
             for job in jobs:
                 if job.get("requestKey") == key:
-                    if (job["prompt"], job["mode"], job.get("parentJobId", "")) != (prompt, mode, parent_id):
+                    if ((job["prompt"], job["mode"], job.get("parentJobId", ""), job.get("quality", "fast"))
+                            != (prompt, mode, parent_id, quality)):
                         raise ValueError("同一请求标识不能用于不同内容")
                     return job, False
             if parent_id:
@@ -103,6 +106,10 @@ class JobStore:
                        requestKey=key, status="QUEUED", stage="queued", message="等待开始",
                        cancelRequested=False, createdAt=stamp, updatedAt=stamp,
                        referenceAssets=[], viewAssets=[])
+            if quality != "fast":
+                job["quality"] = quality
+            if initial_fields:
+                job.update(initial_fields)
             self._save(job)
             return deepcopy(job), True
 

@@ -132,7 +132,8 @@ class Creative:
             self.checkpoint(jid)
             self.store.save_manifest(jid, manifest)
             self.store.update(jid, status="succeeded", stage="complete", message="图片已生成", asset_set_id=jid,
-                              assets=manifest["assets"], spec=spec, review=manifest.get("review"))
+                              assets=manifest["assets"], spec=spec, review=manifest.get("review"),
+                              adjacent_overlap=manifest.get("adjacent_overlap"))
         except Cancelled:
             self.store.update(jid, status="cancelled", message="已取消，后续生成不会继续")
         except (ProviderError, ValueError) as exc:

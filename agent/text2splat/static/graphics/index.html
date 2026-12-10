@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="theme-color" content="#17191e" />
     <title>Text2Splat Agent · 造物方舟</title>
-    <meta name="description" content="聊想法、问问题，也能把描述变成 3D 模型。" />
+    <meta name="description" content="聊想法、问问题，也能把描述、参考图或实拍视频变成 3D 模型。" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2317191e'/%3E%3Cpolygon points='5,10 24,5 24,13 5,18' fill='%23ffc290'/%3E%3Cpolygon points='8,16 27,11 27,19 8,24' fill='%23d38967'/%3E%3Cpolygon points='11,22 28,18 28,25 11,29' fill='%23976a57'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="./studio.css" />
     <script type="module" src="./studio.js"></script>
   </head>
@@ -16,23 +17,39 @@
         <strong>造物方舟</strong><span class="brand-note">Text2Splat Agent</span>
       </div>
       <div class="masthead-actions">
-        <span id="health-pill" class="health-pill" hidden></span>
+        <button id="health-pill" class="health-pill" type="button" aria-expanded="false" aria-controls="health-popover" hidden></button>
+        <button id="jobs-button" class="header-button" type="button" aria-expanded="false" aria-controls="jobs-panel">作品</button>
         <button id="memory-button" class="header-button" type="button" aria-expanded="false" aria-controls="memory-panel">记忆</button>
         <button id="new-chat-button" class="header-button" type="button" hidden>新对话</button>
       </div>
     </header>
-    <aside id="memory-panel" class="memory-panel" aria-label="长期记忆" hidden>
-      <div class="memory-head">
+    <aside id="health-popover" class="drawer-panel health-popover" aria-label="本机服务状态" hidden>
+      <div class="drawer-head">
+        <h2>本机服务状态</h2>
+        <button id="health-close" class="text-button" type="button">关闭</button>
+      </div>
+      <p id="health-detail" class="drawer-hint"></p>
+    </aside>
+    <aside id="jobs-panel" class="drawer-panel" aria-label="历史作品与任务" hidden>
+      <div class="drawer-head">
+        <h2>作品库</h2>
+        <button id="jobs-close" class="text-button" type="button">关闭</button>
+      </div>
+      <p class="drawer-hint">切换查看历史 3D 成品、参考图或待复核任务，也可基于任意版本继续迭代。</p>
+      <div id="jobs-list" class="drawer-list"></div>
+    </aside>
+    <aside id="memory-panel" class="drawer-panel" aria-label="长期记忆" hidden>
+      <div class="drawer-head">
         <h2>长期记忆</h2>
         <button id="memory-close" class="text-button" type="button">关闭</button>
       </div>
-      <p class="memory-hint">在消息首行输入「记住我的偏好：哑光青瓷。」即可保存个人偏好，删掉后重启不会恢复。</p>
-      <div id="memory-list" class="memory-list"></div>
+      <p class="drawer-hint">在消息首行输入「记住我的偏好：哑光青瓷。」即可保存个人偏好，删掉后重启不会恢复。</p>
+      <div id="memory-list" class="drawer-list"></div>
     </aside>
     <main class="workspace">
       <section class="dialogue" aria-labelledby="panel-title">
         <h1 id="panel-title">创作对话</h1>
-        <p class="intro">先聊设计，或直接描述你想生成的 3D 物件。</p>
+        <p class="intro">先聊设计、上传参考图或实拍视频，或直接描述你想生成的 3D 物件。</p>
         <div id="starter-chips" class="starter-chips" aria-label="示例提示">
           <button class="chip" type="button" data-prompt="先聊聊浅青釉陶瓷小鸟适合什么造型和羽纹细节？">青瓷小鸟造型建议</button>
           <button class="chip" type="button" data-prompt="我想设计一个哑光卷草纹青瓷花瓶，帮我细化轮廓和纹样方案。">哑光卷草纹花瓶</button>
@@ -44,6 +61,16 @@
           <div class="prompt-box">
             <textarea id="prompt" name="prompt" minlength="1" maxlength="2000" required rows="4"
               placeholder="例如，生成一只浅青釉陶瓷小鸟，翅膀上刻着细细的羽纹。"></textarea>
+            <div class="composer-tools">
+              <button id="upload-reference-button" class="tool-button" type="button" title="上传 1 张参考图直接生成多视角或先预览">上传参考图</button>
+              <button id="upload-capture-button" class="tool-button" type="button" title="上传 1 段 MP4/MOV 环绕视频或 12 张实拍照片直接本地重建">上传视频/12图</button>
+              <label class="draft-toggle" title="勾选后先生成单张参考图确认，满意后再进入多视角与 3D 重建">
+                <input id="draft-first" type="checkbox" />
+                <span>先确认参考图</span>
+              </label>
+              <input id="reference-file-input" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+              <input id="capture-file-input" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime" multiple hidden />
+            </div>
             <div class="form-actions">
               <span id="shortcut" aria-hidden="true">Ctrl + Enter</span>
               <button class="primary" id="create-button" type="submit">发送</button>
@@ -68,6 +95,7 @@
             <h2 id="progress-title"></h2>
             <button id="cancel-button" class="text-button" type="button">取消生成</button>
           </div>
+          <p id="job-prompt-card" class="job-prompt-card" hidden></p>
           <ol class="stage-steps" id="stage-steps" aria-label="生成阶段" hidden>
             <li data-step="0">规划</li>
             <li data-step="1">参考图</li>
@@ -81,16 +109,41 @@
             <p id="appearance-note" hidden></p>
             <p id="stream-note" hidden></p>
           </div>
+          <div id="job-actions" class="job-actions" hidden></div>
           <details id="assets-drawer" class="assets-drawer" hidden>
             <summary id="assets-summary">查看生成的参考图与候选视图</summary>
             <div id="assets-grid" class="assets-grid"></div>
           </details>
         </section>
         <section class="result" id="result" hidden aria-label="生成的 3D 模型">
+          <div id="result-metrics" class="result-metrics" hidden></div>
           <iframe id="viewer" title="3D 模型，可拖动旋转" allow="fullscreen" hidden></iframe>
           <div class="result-footer"><p></p><div id="result-actions"></div></div>
         </section>
       </section>
     </main>
+    <div id="asset-lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="视图放大检查" hidden>
+      <div class="lightbox-card">
+        <div class="lightbox-head">
+          <strong id="lightbox-title">视图预览</strong>
+          <div class="lightbox-controls">
+            <button id="lightbox-compare" class="text-button" type="button" hidden>对比参考图</button>
+            <button id="lightbox-prev" class="text-button" type="button">← 上一张</button>
+            <button id="lightbox-next" class="text-button" type="button">下一张 →</button>
+            <button id="lightbox-close" class="text-button" type="button">关闭</button>
+          </div>
+        </div>
+        <div id="lightbox-stage" class="lightbox-stage">
+          <figure id="lightbox-ref-pane" class="lightbox-pane" hidden>
+            <img id="lightbox-ref-img" alt="设计参考图" />
+            <figcaption>设计参考图</figcaption>
+          </figure>
+          <figure class="lightbox-pane">
+            <img id="lightbox-img" alt="当前视图" />
+            <figcaption id="lightbox-caption"></figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
   </body>
 </html>

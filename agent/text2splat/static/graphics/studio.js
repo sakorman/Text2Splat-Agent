@@ -12,6 +12,13 @@ import {
 import { terminal, acceptsJobUpdate } from "./job-updates.mjs";
 import { renderMarkdown } from "./markdown.mjs";
 import { mountSpecimen } from "./specimen.mjs";
+import {
+  formatBytes,
+  artifactLabel,
+  jobStatusLabel,
+  analyzeViewDiagnostics,
+  buildDiagnosisPrompt,
+} from "./job-helpers.mjs";
 
 const $ = (id) => document.getElementById(id);
 const stages = {
@@ -40,6 +47,10 @@ let submitting = false;
 let restoring = false;
 let specimenMounted = false;
 let lastAssetRenderKey = "";
+let lightboxItems = [];
+let lightboxIndex = 0;
+let lightboxRefUrl = null;
+let lightboxCompare = false;
 const pendingCancellations = new Set();
 
 async function api(path, options) {
@@ -62,10 +73,22 @@ function cleanUrl() {
   window.history.replaceState(null, "", conversationId ? `?chat=${conversationId}` : location.pathname);
 }
 function updateControls() {
-  $("prompt").readOnly = submitting || restoring || !!pendingTurn;
-  $("create-button").disabled = submitting || restoring || !!pendingTurn;
+  const busy = submitting || restoring || !!pendingTurn;
+  $("prompt").readOnly = busy;
+  $("create-button").disabled = busy;
+  $("upload-reference-button").disabled = busy;
+  $("upload-capture-button").disabled = busy;
+  $("draft-first").disabled = busy;
   $("cancel-button").disabled = pendingCancellations.has(current?.id);
-  $("create-button").textContent = submitting ? "正在发送…" : restoring ? "正在恢复…" : pendingTurn ? "正在回复…" : "发送";
+  $("create-button").textContent = submitting
+    ? "正在发送…"
+    : restoring
+      ? "正在恢复…"
+      : pendingTurn
+        ? "正在回复…"
+        : $("draft-first").checked
+          ? "生成参考图"
+          : "发送";
   $("pending-actions").hidden = !pendingChat || submitting || restoring;
   $("new-chat-button").hidden = !turns.length && !current && !pendingChat;
 }
@@ -111,11 +134,9 @@ function renderSteps(job) {
   stepsEl.hidden = hideSteps;
   if (hideSteps) return;
   const failed = ["FAILED", "NEEDS_REVIEW"].includes(job.status);
-  const activeIndex = failed
+  const activeIndex = failed || job.status === "CANCELLED"
     ? failedStepIndex(job)
-    : job.status === "CANCELLED"
-      ? failedStepIndex(job)
-      : (stepByStatus[job.status] ?? 0);
+    : (stepByStatus[job.status] ?? 0);
   for (const item of stepsEl.querySelectorAll("li")) {
     const index = Number(item.dataset.step);
     if (index < activeIndex) item.dataset.stepState = "done";
@@ -142,20 +163,82 @@ function renderProgressDetail(job, done, failed) {
   detail.textContent = parts.join(" · ");
   detail.hidden = !detail.textContent;
 }
+function renderJobPrompt(job) {
+  const card = $("job-prompt-card");
+  if (!job?.prompt) {
+    card.hidden = true;
+    return;
+  }
+  const tags = [];
+  if (job.quality === "high") tags.push("高清精训");
+  if (job.inputSource === "user_upload_video") tags.push("本地视频");
+  else if (job.inputSource === "user_upload_images") tags.push("本地12图");
+  else if (job.inputSource === "user_reference_upload") tags.push("上传参考图");
+  else if (job.inputSource === "reused_reference") tags.push("复用参考图");
+  const prefix = tags.length ? `【${tags.join(" · ")}】` : "";
+  card.textContent = `${prefix}${job.prompt}`;
+  card.hidden = false;
+}
+function renderLightbox() {
+  const modal = $("asset-lightbox");
+  if (!lightboxItems.length) {
+    modal.hidden = true;
+    return;
+  }
+  const item = lightboxItems[lightboxIndex];
+  $("lightbox-title").textContent = `${item.label}（${lightboxIndex + 1}/${lightboxItems.length}）`;
+  $("lightbox-img").src = item.url;
+  $("lightbox-img").alt = item.label;
+  $("lightbox-caption").textContent = item.note ? `${item.label} · ${item.note}` : item.label;
+  const canCompare = !!lightboxRefUrl && !item.isReference;
+  $("lightbox-compare").hidden = !canCompare;
+  if (!canCompare) lightboxCompare = false;
+  $("lightbox-compare").textContent = lightboxCompare ? "单图查看" : "对比参考图";
+  $("lightbox-ref-pane").hidden = !lightboxCompare;
+  if (lightboxCompare && lightboxRefUrl) {
+    $("lightbox-ref-img").src = lightboxRefUrl;
+  }
+  $("lightbox-prev").disabled = lightboxIndex <= 0;
+  $("lightbox-next").disabled = lightboxIndex >= lightboxItems.length - 1;
+  modal.hidden = false;
+}
+function openLightbox(index) {
+  if (!lightboxItems.length) return;
+  lightboxIndex = Math.max(0, Math.min(index, lightboxItems.length - 1));
+  renderLightbox();
+}
+function closeLightbox() {
+  $("asset-lightbox").hidden = true;
+}
 function renderAssets(job, failed) {
   const drawer = $("assets-drawer");
   const grid = $("assets-grid");
   const items = [];
   const refs = Array.isArray(job.referenceAssets) ? job.referenceAssets : [];
   const views = Array.isArray(job.viewAssets) ? job.viewAssets : [];
+  const { flagged, pairNotes } = analyzeViewDiagnostics(job);
+  let refUrl = null;
   refs.forEach((asset, index) => {
     const url = safeAssetUrl(asset?.url);
-    if (url) items.push({ url, label: refs.length > 1 ? `参考图 ${index + 1}` : "参考图" });
+    if (url) {
+      if (!refUrl) refUrl = url;
+      items.push({ url, label: refs.length > 1 ? `参考图 ${index + 1}` : "参考图", isReference: true, flagged: false, note: "" });
+    }
   });
   views.forEach((asset, index) => {
     const url = safeAssetUrl(asset?.url);
-    if (url) items.push({ url, label: `视图 ${index + 1}` });
+    if (url) {
+      items.push({
+        url,
+        label: `视图 ${index + 1}`,
+        isReference: false,
+        flagged: flagged.has(index),
+        note: pairNotes.get(index) || "",
+      });
+    }
   });
+  lightboxItems = items;
+  lightboxRefUrl = refUrl;
   if (!items.length) {
     drawer.hidden = true;
     drawer.open = false;
@@ -164,27 +247,147 @@ function renderAssets(job, failed) {
     return;
   }
   drawer.hidden = false;
+  const flaggedHint = flagged.size ? ` · ${flagged.size} 张存在相邻失配` : "";
   $("assets-summary").textContent = views.length
-    ? `查看生成的参考图与候选视图（${views.length} 张视图）`
-    : "查看生成的参考图";
-  const renderKey = `${job.id}:${items.map((item) => item.url).join(",")}`;
+    ? `查看生成的参考图与候选视图（${views.length} 张视图${flaggedHint}，点击放大）`
+    : "查看参考图（点击放大）";
+  const renderKey = `${job.id}:${items.map((item) => `${item.url}|${item.flagged}|${item.note}`).join(",")}`;
   if (renderKey !== lastAssetRenderKey) {
     lastAssetRenderKey = renderKey;
-    const nodes = items.map(({ url, label }) => {
-      const fig = document.createElement("figure");
-      fig.className = "asset-thumb";
+    const nodes = items.map((item, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "asset-thumb";
+      if (item.flagged) btn.dataset.flagged = "true";
+      btn.title = item.note ? `${item.label}（${item.note}）— 点击放大` : `${item.label} — 点击放大`;
       const img = document.createElement("img");
-      img.src = url;
-      img.alt = label;
+      img.src = item.url;
+      img.alt = item.label;
       img.loading = "lazy";
-      const cap = document.createElement("figcaption");
-      cap.textContent = label;
-      fig.append(img, cap);
-      return fig;
+      if (item.flagged) {
+        const flag = document.createElement("span");
+        flag.className = "asset-flag";
+        flag.textContent = "失配";
+        btn.append(flag);
+      }
+      const cap = document.createElement("span");
+      cap.className = "asset-thumb-cap";
+      cap.textContent = item.label;
+      if (item.note) {
+        const sub = document.createElement("span");
+        sub.className = "asset-thumb-sub";
+        sub.textContent = item.note;
+        cap.append(sub);
+      }
+      btn.append(img, cap);
+      btn.addEventListener("click", () => openLightbox(idx));
+      return btn;
     });
     grid.replaceChildren(...nodes);
-    if (failed) drawer.open = true;
+    if (failed || job.status === "CONCEPT_READY") drawer.open = true;
   }
+}
+async function triggerJobAction(path, button) {
+  if (submitting || restoring || pendingTurn) return;
+  submitting = true;
+  if (button) button.disabled = true;
+  showError("");
+  updateControls();
+  try {
+    const job = await api(path, {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+    });
+    if (!conversationId) window.history.replaceState(null, "", `?job=${job.id}`);
+    openJob(job);
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    submitting = false;
+    updateControls();
+  }
+}
+function renderJobActions(job, done, failed, ready) {
+  const bar = $("job-actions");
+  bar.replaceChildren();
+  if (!done) {
+    bar.hidden = true;
+    return;
+  }
+  const buttons = [];
+  if (job.status === "CONCEPT_READY" && job.referenceSetId) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "accent-button";
+    btn.textContent = "确认参考图，继续生成 3D";
+    btn.addEventListener("click", () => triggerJobAction(`/jobs/${job.id}/continue-3d`, btn));
+    buttons.push(btn);
+  } else if (failed && job.referenceSetId) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "accent-button";
+    btn.textContent = "保留参考图，重拍 12 视图";
+    btn.addEventListener("click", () => triggerJobAction(`/jobs/${job.id}/continue-3d`, btn));
+    buttons.push(btn);
+  }
+  if (ready && job.sessionId && job.quality !== "high") {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "text-button";
+    btn.textContent = "高清精训（7000 步 / 1024px）";
+    btn.addEventListener("click", () => triggerJobAction(`/jobs/${job.id}/refine`, btn));
+    buttons.push(btn);
+  }
+  const narrow = ready && job.result?.report?.camera_direction_coverage?.narrow_coverage === true;
+  if (failed || narrow) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "text-button";
+    btn.textContent = "让助手诊断并优化方案";
+    btn.addEventListener("click", () => {
+      $("prompt").value = buildDiagnosisPrompt(job);
+      $("draft-first").checked = false;
+      showError("");
+      updateControls();
+      $("prompt").focus();
+    });
+    buttons.push(btn);
+  }
+  if (buttons.length) {
+    bar.append(...buttons);
+    bar.hidden = false;
+  } else {
+    bar.hidden = true;
+  }
+}
+function renderResultMetrics(job) {
+  const bar = $("result-metrics");
+  bar.replaceChildren();
+  const result = job.result;
+  if (!result) {
+    bar.hidden = true;
+    return;
+  }
+  const chips = [];
+  if (typeof result.ply_vertex_count === "number" && result.ply_vertex_count > 0) {
+    chips.push(`${result.ply_vertex_count.toLocaleString("zh-CN")} 高斯点`);
+  }
+  const ply = result.files?.find((file) => file.name === "gaussians.ply");
+  if (ply?.bytes) chips.push(`PLY ${formatBytes(ply.bytes)}`);
+  const report = result.report;
+  if (report?.registered_images && report?.input_images) {
+    chips.push(`COLMAP ${report.registered_images}/${report.input_images}`);
+  }
+  const angle = report?.camera_direction_coverage?.max_pairwise_angle_degrees;
+  if (typeof angle === "number") chips.push(`最大夹角 ${angle}°`);
+  chips.push(job.quality === "high" ? "高清精训 · 7000 步" : "快速预设 · 3000 步");
+  for (const label of chips) {
+    const chip = document.createElement("span");
+    chip.className = "metric-chip";
+    chip.textContent = label;
+    bar.append(chip);
+  }
+  bar.hidden = !chips.length;
 }
 function render(job) {
   const prevStatus = current?.status;
@@ -203,7 +406,7 @@ function render(job) {
         ? "stopped"
         : "running";
   $("progress-title").textContent = ready
-    ? "3D 模型已生成"
+    ? (job.quality === "high" ? "3D 模型已生成（高清精训版）" : "3D 模型已生成")
     : failed
       ? "这次生成未完成"
       : job.status === "CANCELLED"
@@ -211,14 +414,14 @@ function render(job) {
         : job.status === "CANCELLING"
           ? "正在取消生成"
           : job.status === "CONCEPT_READY"
-            ? "这个旧任务只生成了图片"
+            ? "参考图已就绪"
             : "正在生成 3D 模型";
   $("progress-message").textContent = ready
     ? job.viewSummary || "模型已通过产物校验。"
     : failed
       ? failureMessage(job)
       : job.status === "CONCEPT_READY"
-        ? "这是此前的概念图片任务。如需 3D 模型，请在对话中提出生成要求。"
+        ? "可先检查下方参考图；确认满意后点击「确认参考图，继续生成 3D」，或修改描述重画。"
         : job.status === "CANCELLING"
           ? "正在停止后续步骤；尚未确认停止时，可再次取消。"
           : job.status === "CANCELLED"
@@ -227,6 +430,7 @@ function render(job) {
               ? "进度连接暂时中断，正在恢复；无需重新生成。"
               : stages[job.status] || "正在处理，请稍候…";
   $("progress-message").hidden = false;
+  renderJobPrompt(job);
   renderSteps(job);
   renderProgressDetail(job, done, failed);
   const appearanceNote = $("appearance-note");
@@ -237,22 +441,24 @@ function render(job) {
   $("cancel-button").hidden = done;
   $("cancel-button").textContent =
     job.status === "CANCELLING" ? "再次取消" : "取消生成";
+  renderJobActions(job, done, failed, ready);
   renderAssets(job, failed);
 
   const viewerUrl = ready ? safeLocalUrl(job.result?.viewer_url) : null;
-  const model = ready
-    ? job.result?.files?.find((file) => file.name === "gaussians.ply")
-    : null;
+  const files = ready && Array.isArray(job.result?.files) ? job.result.files : [];
   $("result").hidden = !ready;
+  renderResultMetrics(job);
   $("viewer").hidden = !viewerUrl;
   if (viewerUrl && $("viewer").src !== viewerUrl) $("viewer").src = viewerUrl;
   if (!viewerUrl) $("viewer").removeAttribute("src");
   $("result-actions").replaceChildren();
-  if (model) addLink("下载模型", model.url);
+  for (const file of files) {
+    if (file?.url) addLink(artifactLabel(file), file.url);
+  }
   if (viewerUrl) addLink("打开完整预览", viewerUrl);
   $("result").querySelector("p").textContent = viewerUrl
-    ? "选择「环绕查看」后可拖动旋转、滚动缩放。"
-    : "预览暂不可用，可下载模型查看。";
+    ? "拖动旋转、滚动缩放；若需清理漂浮噪点或调整朝向，可下载 PLY 进 SuperSplat 精修。"
+    : "预览暂不可用，可下载模型文件查看。";
   if (done) {
     events?.close();
     $("stream-note").hidden = true;
@@ -422,12 +628,27 @@ function ensureSpecimen() {
     specimenMounted = true;
   }
 }
+function openDrawer(name) {
+  const panels = [
+    ["health", "health-popover", "health-pill"],
+    ["jobs", "jobs-panel", "jobs-button"],
+    ["memory", "memory-panel", "memory-button"],
+  ];
+  for (const [id, panelId, btnId] of panels) {
+    const active = id === name;
+    $(panelId).hidden = !active;
+    $(btnId).setAttribute("aria-expanded", String(active));
+  }
+  if (name === "memory") renderMemories();
+  if (name === "jobs") renderJobs();
+}
 function resetConversation() {
   if (pendingChat) {
     showError("当前有一条未确认消息，请先点击「重试原消息」或「放弃未确认消息」。");
     updateControls();
     return;
   }
+  openDrawer(null);
   events?.close();
   events = null;
   stopTurnWatch();
@@ -436,6 +657,7 @@ function resetConversation() {
   pendingTurn = null;
   current = null;
   lastAssetRenderKey = "";
+  lightboxItems = [];
   window.history.replaceState(null, "", location.pathname);
   $("progress-panel").hidden = true;
   $("result").hidden = true;
@@ -456,26 +678,126 @@ async function loadHealth() {
     const hasChatKey = data.decision_configured === true;
     const creativeReady = data.creative?.configured === true && data.creative?.worker_running !== false;
     const webscanReady = data.webscan?.available === true && data.webscan?.brush_available === true;
+    let detail = "";
     if (!hasChatKey) {
       pill.dataset.level = "error";
       pill.textContent = "需配置 API Key";
-      pill.title = "未配置 ZHIPU_API_KEY，请在本地 .env 填写后重启服务";
+      detail = "未配置 ZHIPU_API_KEY，请在本地 .env 填写后重启服务。即使未配置密钥，若已启动本地 web-scan，仍可直接上传 12 张实拍图或环绕视频重建 3D。";
     } else if (!creativeReady) {
       pill.dataset.level = "warn";
       pill.textContent = "生图未就绪";
-      pill.title = "当前可正常聊天，但 Creative MCP 生图配置未完成";
+      detail = "当前可正常聊天，但 Creative MCP 生图配置未完成，请检查 .env 中的生图配置并重启服务。";
     } else if (!webscanReady) {
       pill.dataset.level = "warn";
       pill.textContent = "仅可聊天";
-      pill.title = data.webscan?.message || "未检测到本地 web-scan 或 Brush，当前仅支持聊天";
+      detail = data.webscan?.message || "未检测到本地 web-scan 或 Brush，当前可正常聊天与生成参考图，暂无法执行本地 3D 重建。";
     } else {
       pill.dataset.level = "ready";
       pill.textContent = "服务就绪";
-      pill.title = `文本模型：${data.decision_model || "默认"} · 本地 3D 重建可用`;
+      detail = `文本模型：${data.decision_model || "默认"} · 生图：${data.creative?.image_model || "默认"} · 本地 web-scan 与 Brush 已就绪。`;
     }
+    pill.title = detail;
+    $("health-detail").textContent = detail;
     pill.hidden = false;
   } catch {
     pill.hidden = true;
+  }
+}
+async function renderJobs() {
+  const list = $("jobs-list");
+  list.replaceChildren();
+  const loading = document.createElement("p");
+  loading.className = "memory-empty";
+  loading.textContent = "正在读取作品列表…";
+  list.append(loading);
+  try {
+    const items = await api("/jobs");
+    list.replaceChildren();
+    if (!items.length) {
+      const empty = document.createElement("p");
+      empty.className = "memory-empty";
+      empty.textContent = "还没有历史作品，先在左侧聊聊设计或上传参考图/视频开始创作吧。";
+      list.append(empty);
+      return;
+    }
+    for (const job of items) {
+      const card = document.createElement("div");
+      card.className = "job-card";
+      if (current?.id === job.id) card.dataset.active = "true";
+      const thumbUrl = safeAssetUrl(job.referenceAssets?.[0]?.url) || safeAssetUrl(job.viewAssets?.[0]?.url);
+      if (thumbUrl) {
+        const img = document.createElement("img");
+        img.className = "job-card-thumb";
+        img.src = thumbUrl;
+        img.alt = job.spec?.title || "作品缩略图";
+        img.loading = "lazy";
+        card.append(img);
+      } else {
+        const ph = document.createElement("div");
+        ph.className = "job-card-placeholder";
+        ph.textContent = "3D";
+        card.append(ph);
+      }
+      const meta = document.createElement("div");
+      meta.className = "job-card-meta";
+      const title = document.createElement("div");
+      title.className = "job-card-title";
+      title.textContent = job.spec?.title || job.prompt || "未命名作品";
+      const sub = document.createElement("div");
+      sub.className = "job-card-sub";
+      const badge = document.createElement("span");
+      badge.className = "job-badge";
+      badge.textContent = jobStatusLabel(job.status);
+      badge.dataset.tone = job.status === "READY"
+        ? "done"
+        : ["FAILED", "NEEDS_REVIEW"].includes(job.status)
+          ? "error"
+          : terminal.has(job.status)
+            ? ""
+            : "running";
+      sub.append(badge);
+      if (job.quality === "high") {
+        const q = document.createElement("span");
+        q.textContent = "高清版";
+        sub.append(q);
+      }
+      if (job.status === "READY" && job.result?.ply_vertex_count) {
+        const pts = document.createElement("span");
+        pts.textContent = `${job.result.ply_vertex_count.toLocaleString("zh-CN")} 点`;
+        sub.append(pts);
+      }
+      meta.append(title, sub);
+      const actions = document.createElement("div");
+      actions.className = "job-card-actions";
+      const viewBtn = document.createElement("button");
+      viewBtn.type = "button";
+      viewBtn.className = "text-button";
+      viewBtn.textContent = "查看";
+      viewBtn.addEventListener("click", () => {
+        window.history.replaceState(null, "", `?job=${job.id}`);
+        openJob(job);
+        openDrawer(null);
+      });
+      const remixBtn = document.createElement("button");
+      remixBtn.type = "button";
+      remixBtn.className = "text-button";
+      remixBtn.textContent = "迭代";
+      remixBtn.addEventListener("click", () => {
+        $("prompt").value = job.prompt || "";
+        showError("");
+        openDrawer(null);
+        $("prompt").focus();
+      });
+      actions.append(viewBtn, remixBtn);
+      card.append(meta, actions);
+      list.append(card);
+    }
+  } catch (error) {
+    list.replaceChildren();
+    const err = document.createElement("p");
+    err.className = "memory-empty";
+    err.textContent = error.message;
+    list.append(err);
   }
 }
 async function renderMemories() {
@@ -535,17 +857,97 @@ async function renderMemories() {
     list.append(err);
   }
 }
-function setMemoryOpen(open) {
-  $("memory-panel").hidden = !open;
-  $("memory-button").setAttribute("aria-expanded", String(open));
-  if (open) renderMemories();
-}
 
-$("memory-button").addEventListener("click", () => setMemoryOpen($("memory-panel").hidden));
-$("memory-close").addEventListener("click", () => setMemoryOpen(false));
+$("health-pill").addEventListener("click", () => openDrawer($("health-popover").hidden ? "health" : null));
+$("health-close").addEventListener("click", () => openDrawer(null));
+$("jobs-button").addEventListener("click", () => openDrawer($("jobs-panel").hidden ? "jobs" : null));
+$("jobs-close").addEventListener("click", () => openDrawer(null));
+$("memory-button").addEventListener("click", () => openDrawer($("memory-panel").hidden ? "memory" : null));
+$("memory-close").addEventListener("click", () => openDrawer(null));
 $("new-chat-button").addEventListener("click", resetConversation);
+$("draft-first").addEventListener("change", updateControls);
+$("lightbox-close").addEventListener("click", closeLightbox);
+$("lightbox-prev").addEventListener("click", () => openLightbox(lightboxIndex - 1));
+$("lightbox-next").addEventListener("click", () => openLightbox(lightboxIndex + 1));
+$("lightbox-compare").addEventListener("click", () => {
+  lightboxCompare = !lightboxCompare;
+  renderLightbox();
+});
+$("asset-lightbox").addEventListener("click", (event) => {
+  if (event.target === $("asset-lightbox")) closeLightbox();
+});
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !$("memory-panel").hidden) setMemoryOpen(false);
+  if (!$("asset-lightbox").hidden) {
+    if (event.key === "Escape") closeLightbox();
+    else if (event.key === "ArrowLeft") openLightbox(lightboxIndex - 1);
+    else if (event.key === "ArrowRight") openLightbox(lightboxIndex + 1);
+    return;
+  }
+  if (event.key === "Escape") openDrawer(null);
+});
+$("upload-reference-button").addEventListener("click", () => {
+  if ($("upload-reference-button").disabled) return;
+  $("reference-file-input").value = "";
+  $("reference-file-input").click();
+});
+$("upload-capture-button").addEventListener("click", () => {
+  if ($("upload-capture-button").disabled) return;
+  $("capture-file-input").value = "";
+  $("capture-file-input").click();
+});
+$("reference-file-input").addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  if (!file || submitting || restoring || pendingTurn) return;
+  showError("");
+  submitting = true;
+  updateControls();
+  try {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("prompt", $("prompt").value.trim() || file.name.replace(/\.[^.]+$/, "") || "用户上传的参考图物件");
+    form.append("mode", $("draft-first").checked ? "CONCEPT" : "THREE_D");
+    const job = await api("/uploads/reference", {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      body: form,
+    });
+    if (!conversationId) window.history.replaceState(null, "", `?job=${job.id}`);
+    openJob(job);
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    submitting = false;
+    updateControls();
+  }
+});
+$("capture-file-input").addEventListener("change", async (event) => {
+  const files = Array.from(event.target.files || []);
+  if (!files.length || submitting || restoring || pendingTurn) return;
+  if (files.length !== 1 && files.length !== 12) {
+    showError(`已选择 ${files.length} 个文件；请选择 1 段 MP4/MOV 环绕视频，或恰好 12 张不同角度的照片。`);
+    return;
+  }
+  showError("");
+  submitting = true;
+  updateControls();
+  try {
+    const form = new FormData();
+    for (const file of files) form.append("files", file);
+    form.append("prompt", $("prompt").value.trim() || "用户上传的本地实拍物件");
+    form.append("quality", "fast");
+    const job = await api("/uploads/capture", {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      body: form,
+    });
+    if (!conversationId) window.history.replaceState(null, "", `?job=${job.id}`);
+    openJob(job);
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    submitting = false;
+    updateControls();
+  }
 });
 $("starter-chips").addEventListener("click", (event) => {
   const chip = event.target.closest("button[data-prompt]");
@@ -561,6 +963,7 @@ $("retry-pending-button").addEventListener("click", () => {
     const body = JSON.parse(pendingChat.body);
     $("prompt").value = body.message;
     conversationId = body.conversationId;
+    $("draft-first").checked = false;
     $("create-form").requestSubmit();
   } catch {
     showError("未确认消息内容损坏，请点击「放弃未确认消息」后重新输入。");
@@ -599,6 +1002,32 @@ $("create-form").addEventListener("submit", async (event) => {
   if (!message) {
     $("prompt").setCustomValidity("请输入消息。");
     $("prompt").reportValidity();
+    return;
+  }
+  if ($("draft-first").checked) {
+    if (message.length < 2) {
+      $("prompt").setCustomValidity("请提供至少 2 字的物件描述。");
+      $("prompt").reportValidity();
+      return;
+    }
+    showError("");
+    submitting = true;
+    updateControls();
+    try {
+      const job = await api("/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify({ prompt: message, mode: "CONCEPT" }),
+      });
+      $("prompt").value = "";
+      if (!conversationId) window.history.replaceState(null, "", `?job=${job.id}`);
+      openJob(job);
+    } catch (error) {
+      showError(error.message);
+    } finally {
+      submitting = false;
+      updateControls();
+    }
     return;
   }
   showError("");

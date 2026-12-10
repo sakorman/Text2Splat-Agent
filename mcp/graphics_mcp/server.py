@@ -76,9 +76,9 @@ def create_server(kind, settings, port):
             return scan.import_views(asset_set_id)
 
         @tool
-        def webscan_start_reconstruction(session_id: str, request_id: str) -> dict:
-            """Start local COLMAP + Brush training with a bounded fast preset; returns a job ID."""
-            return scan.start(session_id, request_id)
+        def webscan_start_reconstruction(session_id: str, request_id: str, quality: str = "fast") -> dict:
+            """Start local COLMAP + Brush training with a bounded fast/high preset; returns a job ID."""
+            return scan.start(session_id, request_id, quality=quality)
 
         @tool
         def webscan_get_status(job_id: str) -> dict:

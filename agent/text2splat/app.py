@@ -10,12 +10,15 @@ from urllib.parse import urlsplit
 import uuid
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from pydantic import BaseModel, Field, field_validator
+
+from graphics_mcp.orbit import sample_orbit
+from graphics_mcp.store import MAX_IMAGE_BYTES, Store as AssetStore
 
 from .settings import AgentSettings
 from .store import JobStore, TERMINAL, valid_id
@@ -249,6 +252,136 @@ def create_app(settings=None, tools=None, model=None, chat_model=None, *, port=N
     @app.post("/api/graphics/jobs/{jid}/cancel")
     async def cancel(jid: str):
         return public_job(app.state.workflow.cancel(jid))
+
+    @app.post("/api/graphics/jobs/{jid}/continue-3d", status_code=202)
+    async def continue_3d(jid: str, request: Request):
+        source = app.state.store.get(jid)
+        ref_id = source.get("referenceSetId")
+        if not isinstance(ref_id, str) or not ref_id:
+            raise ValueError("原任务尚未生成可用参考图，无法继续生成 3D")
+        valid_id(ref_id)
+        key = request.headers.get("idempotency-key", str(uuid.uuid4()))
+        initial = {
+            "referenceSetId": ref_id,
+            "referenceAssets": source.get("referenceAssets", []),
+            "spec": source.get("spec") or {},
+            "inputSource": "reused_reference",
+        }
+        job = app.state.workflow.submit(
+            source["prompt"], "THREE_D", jid, key, prompt_source="delegated", initial_fields=initial,
+        )
+        return public_job(job)
+
+    @app.post("/api/graphics/jobs/{jid}/refine", status_code=202)
+    async def refine(jid: str, request: Request):
+        source = app.state.store.get(jid)
+        session_id = source.get("sessionId")
+        if source.get("mode") != "THREE_D" or not isinstance(session_id, str) or not session_id:
+            raise ValueError("原任务缺少已冻结的本地采集会话，无法发起高清精训")
+        valid_id(session_id)
+        key = request.headers.get("idempotency-key", str(uuid.uuid4()))
+        initial = {
+            "sessionId": session_id,
+            "referenceSetId": source.get("referenceSetId"),
+            "viewsSetId": source.get("viewsSetId"),
+            "referenceAssets": source.get("referenceAssets", []),
+            "viewAssets": source.get("viewAssets", []),
+            "spec": source.get("spec") or {},
+            "review": source.get("review"),
+            "adjacentOverlap": source.get("adjacentOverlap"),
+            "inputSource": "refined_session",
+        }
+        initial = {k: v for k, v in initial.items() if v is not None}
+        job = app.state.workflow.submit(
+            source["prompt"], "THREE_D", jid, key, prompt_source="delegated", quality="high", initial_fields=initial,
+        )
+        return public_job(job)
+
+    async def read_bounded_upload(upload: UploadFile, limit: int, label: str) -> bytes:
+        data = await upload.read(limit + 1)
+        if not data:
+            raise ValueError(f"{label}为空，请重新选择文件")
+        if len(data) > limit:
+            mb = limit // (1024 * 1024)
+            raise ValueError(f"{label}超过 {mb} MB 大小限制")
+        return data
+
+    @app.post("/api/graphics/uploads/reference", status_code=202)
+    async def upload_reference(
+        request: Request,
+        file: UploadFile = File(...),
+        prompt: str = Form(default="用户上传的参考图物件"),
+        mode: str = Form(default="THREE_D"),
+    ):
+        cleaned = prompt.strip() or "用户上传的参考图物件"
+        if not 2 <= len(cleaned) <= 2000 or mode not in {"CONCEPT", "THREE_D"}:
+            raise ValueError("请提供 2–2000 字描述和有效的生成模式")
+        key = request.headers.get("idempotency-key", str(uuid.uuid4()))
+        raw = await read_bounded_upload(file, MAX_IMAGE_BYTES, "参考图")
+        asset_store = AssetStore(settings.data_dir)
+        record = await asyncio.to_thread(asset_store.import_reference_upload, key, raw, cleaned)
+        ref_id = valid_id(record["asset_set_id"])
+        initial = {
+            "referenceSetId": ref_id,
+            "referenceAssets": record["assets"],
+            "spec": record.get("spec") or {"title": cleaned[:30]},
+            "inputSource": "user_reference_upload",
+        }
+        if mode == "CONCEPT":
+            job, _ = app.state.store.create(
+                cleaned, "CONCEPT", None, key, prompt_source="user", initial_fields={
+                    **initial, "status": "CONCEPT_READY", "stage": "complete", "message": "参考图已上传，可确认后继续生成 3D",
+                },
+            )
+            return public_job(job)
+        job = app.state.workflow.submit(cleaned, "THREE_D", None, key, prompt_source="user", initial_fields=initial)
+        return public_job(job)
+
+    @app.post("/api/graphics/uploads/capture", status_code=202)
+    async def upload_capture(
+        request: Request,
+        files: list[UploadFile] = File(...),
+        prompt: str = Form(default="用户上传的本地实拍物件"),
+        quality: str = Form(default="fast"),
+    ):
+        cleaned = prompt.strip() or "用户上传的本地实拍物件"
+        if not 2 <= len(cleaned) <= 2000 or quality not in {"fast", "high"}:
+            raise ValueError("请提供 2–2000 字描述和有效的训练档位（fast / high）")
+        if not files:
+            raise ValueError("请上传 1 段环绕视频（MP4/MOV）或 12 张不同角度的照片")
+        key = request.headers.get("idempotency-key", str(uuid.uuid4()))
+        if len(files) == 1:
+            name = (files[0].filename or "").lower()
+            ctype = (files[0].content_type or "").lower()
+            if not (ctype.startswith("video/") or name.endswith((".mp4", ".mov", ".m4v"))):
+                raise ValueError("单文件上传请提供 MP4/MOV 环绕视频；多图上传请选择 12 张不同角度的照片")
+            raw_video = await read_bounded_upload(files[0], 32 * 1024 * 1024, "环绕视频")
+            frames = await asyncio.to_thread(lambda: list(sample_orbit(raw_video, 12)))
+            source_kind = "user_upload_video"
+        elif len(files) == 12:
+            frames = [await read_bounded_upload(item, MAX_IMAGE_BYTES, f"第 {i + 1} 张照片")
+                      for i, item in enumerate(files)]
+            source_kind = "user_upload_images"
+        else:
+            raise ValueError(f"已选择 {len(files)} 个文件；请上传 1 段环绕视频或恰好 12 张不同角度的照片")
+        asset_store = AssetStore(settings.data_dir)
+        record = await asyncio.to_thread(
+            asset_store.import_capture_upload, key, frames, cleaned, source_kind=source_kind,
+        )
+        views_id = valid_id(record["asset_set_id"])
+        initial = {
+            "referenceSetId": views_id,
+            "viewsSetId": views_id,
+            "referenceAssets": record["assets"][:1],
+            "viewAssets": record["assets"],
+            "spec": record.get("spec") or {"title": cleaned[:30]},
+            "review": record.get("review"),
+            "inputSource": source_kind,
+        }
+        job = app.state.workflow.submit(
+            cleaned, "THREE_D", None, key, prompt_source="user", quality=quality, initial_fields=initial,
+        )
+        return public_job(job)
 
     @app.get("/api/graphics/jobs/{jid}/events")
     async def events(jid: str, request: Request):

@@ -204,3 +204,86 @@ class Store:
             (directory / name).write_bytes(png)
         return dict(name=name, sha256=digest, file_sha256=hashlib.sha256(png).hexdigest(),
                     url=f"/api/graphics/assets/{asset_id}/{name}")
+
+    def _reserve_upload(self, key: str, kind: str, payload: dict):
+        encoded = json.dumps(payload, sort_keys=True)
+        with self.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM jobs WHERE request_key=?", (key,)).fetchone()
+            if row:
+                if row["kind"] != kind or row["payload"] != encoded:
+                    raise ValueError("同一请求标识不能用于不同内容")
+                return json.loads(row["state"]), False
+            jid = uuid.uuid4().hex
+            state = dict(id=jid, status="running", stage="upload", message="正在校验上传内容", assets=[])
+            db.execute("INSERT INTO jobs VALUES(?,?,?,?,?,?)", (jid, key, kind, encoded, json.dumps(state), time.time()))
+            return state, True
+
+    def import_reference_upload(self, request_key: str, raw: bytes, prompt: str) -> dict:
+        """Persist a validated user-uploaded reference image as a verified asset set."""
+        if not isinstance(request_key, str) or not 1 <= len(request_key) <= 160:
+            raise ValueError("无效请求标识")
+        title = (prompt.strip() or "用户上传参考图")[:30]
+        spec = {"title": title, "object_prompt": (prompt.strip() or "用户上传的静态物件")[:1800]}
+        payload = {"prompt": spec["object_prompt"], "source": "user_upload"}
+        job, created = self._reserve_upload("upload-ref:" + request_key, "reference", payload)
+        if not created:
+            if job["status"] != "succeeded":
+                raise ValueError(job.get("message") or "上次上传未通过校验，请使用新的请求重试")
+            return job
+        jid = job["id"]
+        try:
+            asset = self.save_image(jid, 0, raw, label="上传参考图")
+            manifest = {"kind": "reference", "spec": spec, "assets": [asset], "provider": "user_upload"}
+            self.save_manifest(jid, manifest)
+            return self.update(jid, status="succeeded", stage="complete", message="参考图已上传",
+                               asset_set_id=jid, assets=[asset], spec=spec)
+        except OSError:
+            message = "无法解析上传的参考图，请提供 PNG / JPEG / WebP 图片（边长不小于 512px）"
+            self.update(jid, status="failed", stage="reference", message=message)
+            raise ValueError(message) from None
+        except Exception as exc:
+            self.update(jid, status="failed", stage="reference", message=str(exc)[:400] or "上传参考图校验未通过")
+            raise
+
+    def import_capture_upload(self, request_key: str, frames: list[bytes], prompt: str,
+                              *, source_kind: str = "user_upload_images") -> dict:
+        """Persist 12 validated, unique user-uploaded frames (photos or orbit video) for local reconstruction."""
+        if not isinstance(request_key, str) or not 1 <= len(request_key) <= 160:
+            raise ValueError("无效请求标识")
+        if len(frames) != 12:
+            raise ValueError("本地重建上传需要恰好 12 张视图（或包含至少 12 帧的环绕视频）")
+        title = (prompt.strip() or "本地实拍物件")[:30]
+        spec = {"title": title, "object_prompt": (prompt.strip() or "用户本地上传的多视角实拍物件")[:1800]}
+        payload = {"prompt": spec["object_prompt"], "source": source_kind, "count": 12}
+        job, created = self._reserve_upload("upload-capture:" + request_key, "multiview", payload)
+        if not created:
+            if job["status"] != "succeeded":
+                raise ValueError(job.get("message") or "上次上传未通过校验，请使用新的请求重试")
+            return job
+        jid = job["id"]
+        assets, seen = [], {}
+        try:
+            for index, raw in enumerate(frames):
+                asset = self.save_image(jid, index, raw, label=f"第 {index + 1} 张上传视图")
+                digest = asset["sha256"]
+                if digest in seen:
+                    raise ValueError(f"第 {index + 1} 张视图与第 {seen[digest] + 1} 张完全重复，请提供不同角度的画面")
+                seen[digest] = index
+                assets.append(asset)
+            review = {"consistent": True, "reason": "用户本地上传的实拍视图", "scope": "user_upload"}
+            manifest = {
+                "kind": "multiview", "spec": spec, "assets": assets, "review": review,
+                "provider": "user_upload", "geometry_verified": False,
+                "reference_conditioned": True, "view_source": source_kind,
+            }
+            self.save_manifest(jid, manifest)
+            return self.update(jid, status="succeeded", stage="complete", message="本地视图已校验",
+                               asset_set_id=jid, assets=assets, spec=spec, review=review)
+        except OSError:
+            message = "无法解析上传的图片文件，请提供清晰的 PNG / JPEG / WebP 图片（边长不小于 512px）"
+            self.update(jid, status="failed", stage="multiview", message=message)
+            raise ValueError(message) from None
+        except Exception as exc:
+            self.update(jid, status="failed", stage="multiview", message=str(exc)[:400] or "上传视图校验未通过")
+            raise

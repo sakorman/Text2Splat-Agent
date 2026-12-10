@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  formatBytes,
+  artifactLabel,
+  jobStatusLabel,
+  analyzeViewDiagnostics,
+  buildDiagnosisPrompt,
+} from '../agent/text2splat/static/graphics/job-helpers.mjs';
+
+test('formatBytes and artifactLabel format file sizes and artifact names', () => {
+  assert.equal(formatBytes(512), '512 B');
+  assert.equal(formatBytes(2048), '2.0 KB');
+  assert.equal(formatBytes(2 * 1024 * 1024), '2.00 MB');
+  assert.equal(formatBytes(-1), '');
+  assert.equal(artifactLabel({ name: 'gaussians.ply', bytes: 2048 }), '下载 PLY（2.0 KB）');
+  assert.equal(artifactLabel({ name: 'preview.splat', bytes: 1024 }), '下载 SPLAT（1.0 KB）');
+  assert.equal(artifactLabel({ name: 'cameras.json', bytes: 256 }), '相机参数（256 B）');
+  assert.equal(jobStatusLabel('CONCEPT_READY'), '参考图');
+});
+
+test('analyzeViewDiagnostics flags zero-inlier pairs from adjacentOverlap and message fallback', () => {
+  const overlap = Array.from({ length: 11 }, (_, i) => ({
+    left: `${String(i).padStart(2, '0')}.png`,
+    right: `${String(i + 1).padStart(2, '0')}.png`,
+    inliers: i === 4 || i === 7 ? 0 : 120 + i,
+  }));
+  const fromOverlap = analyzeViewDiagnostics({ adjacentOverlap: overlap });
+  assert.deepEqual([...fromOverlap.flagged].sort((a, b) => a - b), [4, 5, 7, 8]);
+  assert.equal(fromOverlap.pairNotes.get(4), '与下帧 0 匹配');
+  assert.equal(fromOverlap.pairNotes.get(0), '邻帧 120 点');
+
+  const fromMessage = analyzeViewDiagnostics({
+    message: '11 对相邻视图中有 2 对缺少经几何验证的共同特征（视图编号 5–6, 8–9）。',
+  });
+  assert.deepEqual([...fromMessage.flagged].sort((a, b) => a - b), [4, 5, 7, 8]);
+});
+
+test('buildDiagnosisPrompt includes grounded job facts without commanding immediate generation', () => {
+  const failedPrompt = buildDiagnosisPrompt({
+    status: 'NEEDS_REVIEW',
+    spec: { title: '浅青釉陶鸟' },
+    message: '视图 5–6 缺少共同特征',
+    review: { consistent: false, reason: '羽纹变化' },
+  });
+  assert.match(failedPrompt, /浅青釉陶鸟/);
+  assert.match(failedPrompt, /视图 5–6/);
+  assert.match(failedPrompt, /不要直接生成/);
+
+  const readyPrompt = buildDiagnosisPrompt({
+    status: 'READY',
+    spec: { title: '青瓷花瓶' },
+    viewSummary: '已定位 12/12 张视图。相机朝向的最大夹角为 63.4°。',
+  });
+  assert.match(readyPrompt, /63\.4°/);
+  assert.match(readyPrompt, /先不要直接生成/);
+});

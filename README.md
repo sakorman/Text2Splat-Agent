@@ -192,6 +192,10 @@ curl http://127.0.0.1:8080/api/graphics/jobs \
 | GET | `/api/graphics/requests/{key}` | 按原提交标识只读恢复任务；未找到返回 404，不启动生成 |
 | GET | `/api/graphics/jobs/{id}/events` | SSE，事件名 `progress`，每次发送完整状态 |
 | POST | `/api/graphics/jobs/{id}/cancel` | 停止后续步骤并取消下游任务 |
+| POST | `/api/graphics/jobs/{id}/continue-3d` | 复用原任务已验证参考图，直接进入多视角与 3D 重建 |
+| POST | `/api/graphics/jobs/{id}/refine` | 复用已冻结采集会话，以高清预设（7000 步 / 1024px）精训 |
+| POST | `/api/graphics/uploads/reference` | 上传 1 张参考图（PNG/JPEG/WebP），预览或直接进入多视角与 3D |
+| POST | `/api/graphics/uploads/capture` | 上传 1 段环绕视频（MP4/MOV）或 12 张实拍照片，直通本地 3D 重建 |
 | GET | `/api/graphics/assets/{setId}/{name}` | 本地生成的 PNG，仅允许受控 ID 与文件名 |
 | GET | `/api/graphics/memories?limit=50&offset=0` | 分页查看记忆，limit 为 1–100 |
 | PUT | `/api/graphics/memories/preferences/{key}` | 明确保存偏好，JSON `{"value":"哑光青瓷"}`；内容 2–200 字，key 为 1–64 个小写字母、数字、下划线或短横线 |

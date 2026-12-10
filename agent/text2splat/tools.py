@@ -67,8 +67,12 @@ class McpTools:
 
     def _tool(self, name, fields):
         async def invoke(**arguments):
-            return await self._call(name, arguments)
-        schema = create_model(name + "Input", **{field: (StrictStr, ...) for field in fields})
+            cleaned = {k: v for k, v in arguments.items() if v is not None}
+            return await self._call(name, cleaned)
+        model_fields = {field: (StrictStr, ...) for field in fields}
+        if name == "webscan_start_reconstruction":
+            model_fields["quality"] = (StrictStr | None, None)
+        schema = create_model(name + "Input", **model_fields)
         return StructuredTool.from_function(name=name, description=f"Local graphics MCP tool: {name}",
                                             args_schema=schema, coroutine=invoke)
 

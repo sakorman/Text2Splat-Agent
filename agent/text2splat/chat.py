@@ -68,6 +68,12 @@ def chat_context(turn, previous, memories, job, budget=12000):
         views = job.get("viewAssets")
         if isinstance(views, list) and views:
             facts["current_generation"]["generatedViews"] = len(views)
+        overlap = job.get("adjacentOverlap")
+        if isinstance(overlap, list) and overlap:
+            missing_pairs = [f"{i}-{i + 1}" for i, p in enumerate(overlap, start=1)
+                             if isinstance(p, dict) and p.get("inliers") == 0]
+            if missing_pairs:
+                facts["current_generation"]["missingAdjacentPairs"] = missing_pairs
 
     def build(retained, excerpts=(), records=()):
         earlier_count = len(previous) - len(retained)
