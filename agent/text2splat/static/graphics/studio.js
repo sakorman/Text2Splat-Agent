@@ -8,6 +8,9 @@ import {
   clearPendingChat,
   discardPendingChat,
   isDeterministicChatRejection,
+  readPromptDraft,
+  savePromptDraft,
+  clearPromptDraft,
 } from "./chat-journal.mjs";
 import { terminal, acceptsJobUpdate } from "./job-updates.mjs";
 import { renderMarkdown } from "./markdown.mjs";
@@ -346,6 +349,7 @@ function renderJobActions(job, done, failed, ready) {
     btn.textContent = "让助手诊断并优化方案";
     btn.addEventListener("click", () => {
       $("prompt").value = buildDiagnosisPrompt(job);
+      savePromptDraft(sessionStorage, conversationId, $("prompt").value);
       $("draft-first").checked = false;
       showError("");
       updateControls();
@@ -566,7 +570,11 @@ function stopTurnWatch() {
 }
 async function openConversation(cid) {
   const data = await api("/chats/" + cid);
-  conversationId = cid;
+  if (conversationId !== cid) {
+    savePromptDraft(sessionStorage, conversationId, $("prompt").value);
+    conversationId = cid;
+    $("prompt").value = readPromptDraft(sessionStorage, cid);
+  }
   turns = data.turns;
   window.history.replaceState(null, "", `?chat=${cid}`);
   if (data.latestJob) openJob(data.latestJob);
@@ -648,11 +656,13 @@ function resetConversation() {
     updateControls();
     return;
   }
+  savePromptDraft(sessionStorage, conversationId, $("prompt").value);
   openDrawer(null);
   events?.close();
   events = null;
   stopTurnWatch();
   conversationId = null;
+  $("prompt").value = readPromptDraft(sessionStorage, null);
   turns = [];
   pendingTurn = null;
   current = null;
@@ -784,6 +794,7 @@ async function renderJobs() {
       remixBtn.textContent = "迭代";
       remixBtn.addEventListener("click", () => {
         $("prompt").value = job.prompt || "";
+        savePromptDraft(sessionStorage, conversationId, $("prompt").value);
         showError("");
         openDrawer(null);
         $("prompt").focus();
@@ -953,6 +964,7 @@ $("starter-chips").addEventListener("click", (event) => {
   const chip = event.target.closest("button[data-prompt]");
   if (!chip || $("prompt").readOnly) return;
   $("prompt").value = chip.dataset.prompt;
+  savePromptDraft(sessionStorage, conversationId, $("prompt").value);
   $("prompt").setCustomValidity("");
   showError("");
   $("prompt").focus();
@@ -983,6 +995,7 @@ $("discard-pending-button").addEventListener("click", () => {
   $("prompt").focus({ preventScroll: true });
 });
 $("prompt").addEventListener("input", () => {
+  savePromptDraft(sessionStorage, conversationId, $("prompt").value);
   $("prompt").setCustomValidity("");
   showError("");
 });
@@ -1019,6 +1032,7 @@ $("create-form").addEventListener("submit", async (event) => {
         headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({ prompt: message, mode: "CONCEPT" }),
       });
+      clearPromptDraft(sessionStorage, conversationId);
       $("prompt").value = "";
       if (!conversationId) window.history.replaceState(null, "", `?job=${job.id}`);
       openJob(job);
@@ -1046,6 +1060,7 @@ $("create-form").addEventListener("submit", async (event) => {
     // The server accepted this turn; its conversation URL can now recover it read-only.
     window.history.replaceState(null, "", `?chat=${turn.conversationId}`);
     clearPendingChat(sessionStorage, pendingChat.key);
+    clearPromptDraft(sessionStorage, conversationId);
     pendingChat = null;
     $("prompt").value = "";
     conversationId = turn.conversationId;
@@ -1126,6 +1141,9 @@ async function restoreSubmission() {
       window.history.replaceState(null, "", `?job=${job.id}`);
       openJob(job);
       clearPendingRequest(sessionStorage, requestKey);
+    }
+    if (!pendingChat && !$("prompt").value) {
+      $("prompt").value = readPromptDraft(sessionStorage, conversationId);
     }
   } catch (error) {
     showError(error.status === 404 && pendingChat ? "上次消息尚未确认，可点击下方按钮重试原消息或放弃后重新输入。" : error.message);

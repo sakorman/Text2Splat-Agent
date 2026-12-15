@@ -33,3 +33,37 @@ export function discardPendingChat(storage) {
 export function isDeterministicChatRejection(status) {
   return Number.isInteger(status) && status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
+
+const draftPrefix = "text2splat.prompt-draft.";
+
+export function readPromptDraft(storage, conversationId = null) {
+  try {
+    const key = `${draftPrefix}${conversationId || "new"}`;
+    return storage.getItem(key) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function savePromptDraft(storage, conversationId = null, text = "") {
+  try {
+    const key = `${draftPrefix}${conversationId || "new"}`;
+    if (!text) {
+      storage.removeItem(key);
+    } else {
+      storage.setItem(key, text);
+    }
+  } catch {
+    // Ignore storage availability errors while typing
+  }
+}
+
+export function clearPromptDraft(storage, conversationId = null) {
+  try {
+    const key = `${draftPrefix}${conversationId || "new"}`;
+    storage.removeItem(key);
+  } catch {
+    // Ignore storage availability errors
+  }
+}
+
