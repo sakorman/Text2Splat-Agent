@@ -193,7 +193,7 @@ class Webscan:
             return matches[0]
         return None
 
-    def status(self, job_id):
+    def _job_data(self, job_id):
         requested = valid_id(job_id)
         data = self.request("GET", "/api/jobs/" + requested)
         if not isinstance(data, dict) or data.get("id") != requested:
@@ -202,6 +202,10 @@ class Webscan:
         if not isinstance(session_id, str):
             raise ValueError("重建进度缺少有效的采集标识")
         valid_id(session_id)
+        return data
+
+    def status(self, job_id):
+        data = self._job_data(job_id)
         return {key: data.get(key) for key in ("id", "session_id", "status", "stage", "progress", "message", "report")}
 
     def by_request(self, request_id):
@@ -234,8 +238,8 @@ class Webscan:
         return {"id": requested, "status": status}
 
     def result(self, job_id):
-        status = self.status(job_id)
-        if status["status"] != "succeeded":
+        data = self._job_data(job_id)
+        if data.get("status") != "succeeded":
             raise ValueError("真实重建尚未成功，没有可展示的 3D 成品")
         manifest = self.request("GET", f"/api/jobs/{job_id}/artifacts")
         if not isinstance(manifest, dict) or manifest.get("job_id") != job_id:
@@ -258,10 +262,17 @@ class Webscan:
         if not ply_size:
             raise ValueError("任务报告成功，但缺少有效的 Gaussian PLY 产物")
         count = self._verify_ply(base + "gaussians.ply", ply_size)
-        return {"job_id": job_id, "session_id": status["session_id"],
-                "viewer_url": f"{self.url}/?p={status['session_id']}&j={job_id}",
+        report = data.get("report")
+        config = data.get("config")
+        backend = (
+            (report.get("backend") if isinstance(report, dict) and isinstance(report.get("backend"), str) and report.get("backend") else None)
+            or (config.get("backend") if isinstance(config, dict) and isinstance(config.get("backend"), str) and config.get("backend") else None)
+            or "brush"
+        )
+        return {"job_id": job_id, "session_id": data["session_id"],
+                "viewer_url": f"{self.url}/?p={data['session_id']}&j={job_id}",
                 "files": [f for f in files.values() if f["bytes"]], "ply_vertex_count": count,
-                "report": status.get("report"), "backend": "brush"}
+                "report": report, "backend": backend}
 
     def _verify_ply(self, path, size):
         length = min(PLY_PREFIX_BYTES, size)
