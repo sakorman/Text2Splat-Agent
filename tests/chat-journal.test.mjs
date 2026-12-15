@@ -6,6 +6,9 @@ import {
   clearPendingChat,
   discardPendingChat,
   isDeterministicChatRejection,
+  readPromptDraft,
+  savePromptDraft,
+  clearPromptDraft,
 } from '../agent/text2splat/static/graphics/chat-journal.mjs';
 const memory = () => { const data = new Map(); return {getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)}; };
 const body = JSON.stringify({message:'你好', conversationId:null});
@@ -44,3 +47,40 @@ test('explicit discard clears pending and corrupted chat journal records',()=>{
   discardPendingChat(store);
   assert.equal(readPendingChat(store),null);
 });
+test('prompt drafts preserve multiline content across simulated refresh', () => {
+  const store = memory();
+  const multiline = '第一行：红木材质，哑光漆面。\n第二行：边缘倒角 2mm，底部刻字。';
+  savePromptDraft(store, null, multiline);
+  assert.equal(readPromptDraft(store, null), multiline);
+  clearPromptDraft(store, null);
+  assert.equal(readPromptDraft(store, null), '');
+});
+test('prompt drafts are scoped per conversation and new draft', () => {
+  const store = memory();
+  savePromptDraft(store, null, '新对话草稿');
+  savePromptDraft(store, 'conv-123', '会话123草稿');
+  savePromptDraft(store, 'conv-456', '会话456草稿');
+  assert.equal(readPromptDraft(store, null), '新对话草稿');
+  assert.equal(readPromptDraft(store, 'conv-123'), '会话123草稿');
+  assert.equal(readPromptDraft(store, 'conv-456'), '会话456草稿');
+  clearPromptDraft(store, 'conv-123');
+  assert.equal(readPromptDraft(store, 'conv-123'), '');
+  assert.equal(readPromptDraft(store, null), '新对话草稿');
+  assert.equal(readPromptDraft(store, 'conv-456'), '会话456草稿');
+});
+test('prompt draft handles empty saves and storage exceptions gracefully', () => {
+  const store = memory();
+  savePromptDraft(store, 'c1', 'test');
+  savePromptDraft(store, 'c1', '');
+  assert.equal(readPromptDraft(store, 'c1'), '');
+
+  const brokenStore = {
+    getItem: () => { throw new Error('storage error'); },
+    setItem: () => { throw new Error('quota error'); },
+    removeItem: () => { throw new Error('remove error'); },
+  };
+  assert.doesNotThrow(() => savePromptDraft(brokenStore, null, 'draft'));
+  assert.equal(readPromptDraft(brokenStore, null), '');
+  assert.doesNotThrow(() => clearPromptDraft(brokenStore, null));
+});
+
