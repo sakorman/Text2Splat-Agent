@@ -12,7 +12,7 @@ export function artifactLabel(file) {
   const suffix = size ? `（${size}）` : "";
   switch (file?.name) {
     case "gaussians.ply":
-      return `下载 PLY${suffix}`;
+      return `下载 3DGS 模型（PLY）${suffix}`;
     case "preview.splat":
       return `下载 SPLAT${suffix}`;
     case "cameras.json":
@@ -21,6 +21,30 @@ export function artifactLabel(file) {
       return `重建报告${suffix}`;
     default:
       return file?.name ? `${file.name}${suffix}` : "下载文件";
+  }
+}
+
+export function artifactDownloadFilename(file, job) {
+  const rawTitle = job?.spec?.title || job?.title || job?.prompt || "";
+  const sanitized = String(rawTitle).replace(/[\\/:*?"<>|\r\n]+/g, "").trim().slice(0, 24) || "model";
+  const version = job?.version != null
+    ? String(job.version).padStart(2, "0")
+    : job?.iteration != null
+      ? String(job.iteration).padStart(2, "0")
+      : typeof job?.id === "string" && job.id.length >= 6
+        ? job.id.slice(0, 6)
+        : "01";
+  switch (file?.name) {
+    case "gaussians.ply":
+      return `${sanitized}-${version}.ply`;
+    case "preview.splat":
+      return `${sanitized}-${version}.splat`;
+    case "cameras.json":
+      return `${sanitized}-${version}-cameras.json`;
+    case "report.json":
+      return `${sanitized}-${version}-report.json`;
+    default:
+      return file?.name || `${sanitized}-${version}.dat`;
   }
 }
 
