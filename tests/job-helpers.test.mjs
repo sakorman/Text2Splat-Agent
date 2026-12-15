@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   formatBytes,
   artifactLabel,
+  artifactDownloadFilename,
   jobStatusLabel,
   analyzeViewDiagnostics,
   buildDiagnosisPrompt,
@@ -13,10 +14,24 @@ test('formatBytes and artifactLabel format file sizes and artifact names', () =>
   assert.equal(formatBytes(2048), '2.0 KB');
   assert.equal(formatBytes(2 * 1024 * 1024), '2.00 MB');
   assert.equal(formatBytes(-1), '');
-  assert.equal(artifactLabel({ name: 'gaussians.ply', bytes: 2048 }), '下载 PLY（2.0 KB）');
+  assert.equal(artifactLabel({ name: 'gaussians.ply', bytes: 2048 }), '下载 3DGS 模型（PLY）（2.0 KB）');
   assert.equal(artifactLabel({ name: 'preview.splat', bytes: 1024 }), '下载 SPLAT（1.0 KB）');
   assert.equal(artifactLabel({ name: 'cameras.json', bytes: 256 }), '相机参数（256 B）');
   assert.equal(jobStatusLabel('CONCEPT_READY'), '参考图');
+});
+
+test('artifactDownloadFilename creates descriptive download names with title and version', () => {
+  const job1 = { spec: { title: '蓝釉小碗' }, version: 2 };
+  assert.equal(artifactDownloadFilename({ name: 'gaussians.ply' }, job1), '蓝釉小碗-02.ply');
+  assert.equal(artifactDownloadFilename({ name: 'preview.splat' }, job1), '蓝釉小碗-02.splat');
+  assert.equal(artifactDownloadFilename({ name: 'cameras.json' }, job1), '蓝釉小碗-02-cameras.json');
+  assert.equal(artifactDownloadFilename({ name: 'report.json' }, job1), '蓝釉小碗-02-report.json');
+
+  const job2 = { prompt: '青瓷花瓶/带卷草纹', iteration: 1 };
+  assert.equal(artifactDownloadFilename({ name: 'gaussians.ply' }, job2), '青瓷花瓶带卷草纹-01.ply');
+
+  const job3 = { id: 'abcdef1234567890abcdef1234567890' };
+  assert.equal(artifactDownloadFilename({ name: 'gaussians.ply' }, job3), 'model-abcdef.ply');
 });
 
 test('analyzeViewDiagnostics flags zero-inlier pairs from adjacentOverlap and message fallback', () => {

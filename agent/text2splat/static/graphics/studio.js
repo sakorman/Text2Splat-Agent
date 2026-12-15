@@ -15,6 +15,7 @@ import { mountSpecimen } from "./specimen.mjs";
 import {
   formatBytes,
   artifactLabel,
+  artifactDownloadFilename,
   jobStatusLabel,
   analyzeViewDiagnostics,
   buildDiagnosisPrompt,
@@ -107,12 +108,13 @@ function safeLocalUrl(value) {
 function safeAssetUrl(value) {
   return typeof value === "string" && ASSET_URL_RE.test(value) ? value : null;
 }
-function addLink(label, href) {
+function addLink(label, href, downloadName) {
   const url = safeLocalUrl(href);
   if (!url) return;
   const link = document.createElement("a");
   link.textContent = label;
   link.href = url;
+  if (downloadName) link.download = downloadName;
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   $("result-actions").append(link);
@@ -453,7 +455,7 @@ function render(job) {
   if (!viewerUrl) $("viewer").removeAttribute("src");
   $("result-actions").replaceChildren();
   for (const file of files) {
-    if (file?.url) addLink(artifactLabel(file), file.url);
+    if (file?.url) addLink(artifactLabel(file), file.url, artifactDownloadFilename(file, job));
   }
   if (viewerUrl) addLink("打开完整预览", viewerUrl);
   $("result").querySelector("p").textContent = viewerUrl
