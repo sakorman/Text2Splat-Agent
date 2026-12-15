@@ -7,6 +7,7 @@ import {
   jobStatusLabel,
   analyzeViewDiagnostics,
   buildDiagnosisPrompt,
+  buildRetryPrompt,
 } from '../agent/text2splat/static/graphics/job-helpers.mjs';
 
 test('formatBytes and artifactLabel format file sizes and artifact names', () => {
@@ -69,4 +70,23 @@ test('buildDiagnosisPrompt includes grounded job facts without commanding immedi
   });
   assert.match(readyPrompt, /63\.4°/);
   assert.match(readyPrompt, /先不要直接生成/);
+});
+
+test('buildRetryPrompt returns failed job prompt or conversational retry phrase', () => {
+  assert.equal(
+    buildRetryPrompt({ prompt: '生成一只浅青釉陶鸟' }, null),
+    '生成一只浅青釉陶鸟',
+  );
+  assert.equal(
+    buildRetryPrompt({ prompt: '生成一只浅青釉陶鸟' }, 'conv-123'),
+    '生成一只浅青釉陶鸟',
+  );
+  assert.equal(
+    buildRetryPrompt({}, 'conv-123'),
+    '按原要求再试一次。',
+  );
+  assert.equal(
+    buildRetryPrompt(null, null),
+    '',
+  );
 });

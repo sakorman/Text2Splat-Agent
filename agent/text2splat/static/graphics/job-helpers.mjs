@@ -114,3 +114,9 @@ export function buildDiagnosisPrompt(job) {
   const detail = reasons.length ? `。系统提示：${reasons.join("；")}` : "";
   return `刚才「${title}」生成未完成${detail}。请帮我诊断原因，并给出更利于多视角一致性和 COLMAP 重建的修改方案，先讨论不要直接生成。`;
 }
+
+export function buildRetryPrompt(job, conversationId = null) {
+  if (job?.prompt) return job.prompt;
+  if (conversationId) return "按原要求再试一次。";
+  return "";
+}

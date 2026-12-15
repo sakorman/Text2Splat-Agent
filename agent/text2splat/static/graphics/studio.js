@@ -22,6 +22,7 @@ import {
   jobStatusLabel,
   analyzeViewDiagnostics,
   buildDiagnosisPrompt,
+  buildRetryPrompt,
 } from "./job-helpers.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -341,6 +342,22 @@ function renderJobActions(job, done, failed, ready) {
     btn.className = "text-button";
     btn.textContent = "高清精训（7000 步 / 1024px）";
     btn.addEventListener("click", () => triggerJobAction(`/jobs/${job.id}/refine`, btn));
+    buttons.push(btn);
+  }
+  const retryPrompt = buildRetryPrompt(job, conversationId);
+  if (failed && retryPrompt) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "text-button";
+    btn.textContent = "使用原要求再试";
+    btn.addEventListener("click", () => {
+      $("prompt").value = retryPrompt;
+      savePromptDraft(sessionStorage, conversationId, $("prompt").value);
+      $("draft-first").checked = false;
+      showError("");
+      updateControls();
+      $("prompt").focus();
+    });
     buttons.push(btn);
   }
   const narrow = ready && job.result?.report?.camera_direction_coverage?.narrow_coverage === true;
