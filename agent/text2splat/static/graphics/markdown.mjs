@@ -1,8 +1,8 @@
 // Minimal, zero-dependency, XSS-safe Markdown renderer using DOM nodes only.
-// Never assigns innerHTML and never creates clickable links or active elements.
+// Never assigns innerHTML; only creates safe HTTPS/HTTP links without executing scripts.
 
 function appendInline(doc, parent, text) {
-  const pattern = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/g;
+  const pattern = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     const start = match.index;
@@ -16,6 +16,19 @@ function appendInline(doc, parent, text) {
       const code = doc.createElement("code");
       code.textContent = token.slice(1, -1);
       parent.append(code);
+    } else if (token.startsWith("[") && token.includes("](") && token.endsWith(")")) {
+      const linkMatch = token.match(/^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)$/);
+      if (linkMatch) {
+        const [, label, url] = linkMatch;
+        const a = doc.createElement("a");
+        a.textContent = label;
+        a.href = url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        parent.append(a);
+      } else {
+        parent.append(doc.createTextNode(token));
+      }
     } else {
       parent.append(doc.createTextNode(token));
     }

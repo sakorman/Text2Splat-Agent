@@ -57,3 +57,21 @@ test('renderMarkdown neutralizes raw HTML and script payloads as text', () => {
   assert.equal(root.children[0].children.every((c) => c.tag === '#text'), true);
   assert.equal(collectText(root), payload);
 });
+
+test('renderMarkdown renders safe HTTPS and HTTP links with attributes and preserves non-HTTP as text', () => {
+  const doc = makeDoc();
+  const content = '推荐查看 [SuperSplat](https://superspl.at/editor) 或 [本地文档](http://localhost:8765/docs)。另外 [恶意链接](javascript:alert(1)) 不应作为链接解析。';
+  const root = renderMarkdown(doc, content);
+  assert.deepEqual(root.children.map((c) => c.tag), ['p']);
+  const links = root.children[0].children.filter((c) => c.tag === 'a');
+  assert.equal(links.length, 2);
+  assert.equal(links[0].textContent, 'SuperSplat');
+  assert.equal(links[0].href, 'https://superspl.at/editor');
+  assert.equal(links[0].target, '_blank');
+  assert.equal(links[0].rel, 'noopener noreferrer');
+  assert.equal(links[1].textContent, '本地文档');
+  assert.equal(links[1].href, 'http://localhost:8765/docs');
+  // Confirm javascript: was not converted to link
+  assert.equal(root.children[0].children.some((c) => c.href?.includes('javascript:')), false);
+});
+
