@@ -35,6 +35,22 @@ class Webscan:
         self.client = client or httpx.Client(base_url=self.url, timeout=30, follow_redirects=False)
         self.lock = threading.RLock()
 
+    @staticmethod
+    def _health_error_message(response, status):
+        reasons = []
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict):
+            if payload.get("database_available") is False:
+                reasons.append("Web Scan 数据库不可用")
+            if payload.get("worker_running") is False:
+                reasons.append("重建工作进程未运行")
+        if reasons:
+            return f"web-scan 返回 HTTP {status}：{'，'.join(reasons)}"
+        return f"web-scan 返回 HTTP {status}，请检查本地服务连接"
+
     def request(self, method, path, **kwargs):
         try:
             response = self.client.request(method, path, **kwargs)
@@ -46,6 +62,8 @@ class Webscan:
                 # The local API returns these codes before adding a training job.
                 raise RejectedReconstruction(status) from None
             error = TemporaryWebscanError if status in TEMPORARY_STATUS_CODES else ValueError
+            if method == "GET" and path == "/api/health":
+                raise error(self._health_error_message(exc.response, status)) from None
             raise error(f"web-scan 返回 HTTP {status}，请检查本地服务及输入照片") from None
         except httpx.RequestError:
             raise TemporaryWebscanError("无法连接本地 web-scan，请启动服务后重试；不会切换云端 GPU") from None

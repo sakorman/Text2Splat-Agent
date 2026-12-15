@@ -217,3 +217,31 @@ def test_start_supports_high_quality_preset_and_rejects_unknown_preset(service):
     assert service.posts[0]["steps"] == 7000
     assert service.posts[0]["resolution"] == 1024
     assert service.posts[0]["max_points"] == 300000
+
+
+@pytest.mark.parametrize("payload,expected,forbidden", [
+    ({"status": "degraded", "database_available": False, "worker_running": False},
+     "HTTP 503：Web Scan 数据库不可用，重建工作进程未运行", "输入照片"),
+    ({"status": "degraded", "database_available": False, "worker_running": True},
+     "HTTP 503：Web Scan 数据库不可用", "重建工作进程未运行"),
+    ({"status": "degraded", "database_available": True, "worker_running": False},
+     "HTTP 503：重建工作进程未运行", "Web Scan 数据库不可用"),
+    ({"status": "degraded"},
+     "HTTP 503，请检查本地服务连接", "输入照片"),
+    (None,
+     "HTTP 503，请检查本地服务连接", "输入照片"),
+])
+def test_health_error_reports_degraded_fields_without_blaming_photos(tmp_path, payload, expected, forbidden):
+    def respond(request):
+        assert request.method == "GET" and request.url.path == "/api/health"
+        if payload is None:
+            return httpx.Response(503, text="service unavailable")
+        return httpx.Response(503, json=payload)
+
+    settings = Settings(data_dir=tmp_path)
+    with httpx.Client(base_url=settings.webscan_url, transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(TemporaryWebscanError) as exc_info:
+            Webscan(settings, Store(tmp_path), client).health()
+    message = str(exc_info.value)
+    assert expected in message
+    assert forbidden not in message
