@@ -245,3 +245,52 @@ def test_health_error_reports_degraded_fields_without_blaming_photos(tmp_path, p
     message = str(exc_info.value)
     assert expected in message
     assert forbidden not in message
+
+
+def test_new_request_after_cancel_creates_new_job_while_old_request_keeps_cancelled(service):
+    service.response_mode = "success"
+    first_id = "b" * 32
+    second_id = "c" * 32
+    service.job_id = first_id
+
+    first = service.adapter().start(service.session_id, "req-a")
+    assert first["job_id"] == first_id
+    assert len(service.posts) == 1
+
+    service.adapter().cancel(first_id)
+    service.jobs[0]["status"] = "cancelled"
+
+    # Replaying request A still returns the original cancelled job without reposting.
+    assert service.adapter().start(service.session_id, "req-a")["job_id"] == first_id
+    assert len(service.posts) == 1
+
+    # Starting with a new request B creates a new queued job alongside the cancelled one.
+    service.job_id = second_id
+    second = service.adapter().start(service.session_id, "req-b")
+    assert second["job_id"] == second_id
+    assert len(service.posts) == 2
+    assert [(j["id"], j["status"]) for j in service.jobs] == [(second_id, "queued"), (first_id, "cancelled")]
+
+    # Replaying request B returns B's own job without posting a third time.
+    assert service.adapter().start(service.session_id, "req-b")["job_id"] == second_id
+    assert len(service.posts) == 2
+
+
+def test_lost_response_on_restart_after_cancel_reconciles_new_job(service):
+    service.response_mode = "success"
+    first_id = "b" * 32
+    second_id = "c" * 32
+    service.job_id = first_id
+    service.adapter().start(service.session_id, "req-a")
+    service.jobs[0]["status"] = "cancelled"
+
+    service.job_id = second_id
+    service.response_mode = "accepted_then_timeout"
+    with pytest.raises(TemporaryWebscanError):
+        service.adapter().start(service.session_id, "req-b")
+    assert len(service.posts) == 2
+
+    recovered = service.adapter().by_request("req-b")
+    assert recovered["job_id"] == second_id
+    assert service.adapter().start(service.session_id, "req-b")["job_id"] == second_id
+    assert len(service.posts) == 2

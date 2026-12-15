@@ -178,13 +178,16 @@ class Webscan:
                     raise RejectedReconstruction(linked["rejected_http_status"])
                 return self.by_request(request_id)
             session = self.request("GET", f"/api/sessions/{session_id}")
-            existing = self.matching_job(session, session_id, config)
+            existing = self.matching_job(session, session_id, config, include_cancelled=False)
             if existing:
                 jid = existing["id"]
             else:
                 if any(j.get("status") in {"queued", "running"} for j in session["jobs"]):
                     raise ValueError("该采集已有其他参数的重建任务运行中，未启动新的训练")
                 intent = {"session_id": session_id, "config": config}
+                known_job_ids = [j["id"] for j in session["jobs"] if isinstance(j.get("id"), str)]
+                if known_job_ids:
+                    intent["known_job_ids"] = known_job_ids
                 self.store.link(key, intent)
                 try:
                     job = self.request("POST", "/api/jobs", json={"session_id": session_id, **config})
@@ -197,13 +200,20 @@ class Webscan:
             return self.store.link(key, {"session_id": session_id, "config": config, "job_id": valid_id(jid)})
 
     @staticmethod
-    def matching_job(session, session_id, config):
+    def matching_job(session, session_id, config, *, include_cancelled=True, exclude_ids=()):
         if not isinstance(session, dict) or session.get("id") != session_id or not isinstance(session.get("jobs"), list):
             raise ValueError("重建采集任务列表无效，未选择下游任务")
         jobs = session["jobs"]
         if any(not isinstance(job, dict) for job in jobs):
             raise ValueError("重建采集任务列表无效，未选择下游任务")
-        matches = [job for job in jobs if job.get("session_id") == session_id and job.get("config") == config]
+        excluded = set(exclude_ids)
+        matches = [
+            job for job in jobs
+            if job.get("session_id") == session_id
+            and job.get("config") == config
+            and job.get("id") not in excluded
+            and (include_cancelled or job.get("status") != "cancelled")
+        ]
         if len(matches) > 1:
             raise ValueError("存在多个匹配的重建任务，提交结果仍未知；不会自动选择或取消其中一个")
         if matches:
@@ -234,11 +244,12 @@ class Webscan:
                 sid = valid_id(linked["session_id"])
                 # Older intents used this same fixed preset without storing it.
                 config = linked.get("config", RECONSTRUCTION_CONFIG)
+                known = linked.get("known_job_ids") or ()
                 session = self.request("GET", f"/api/sessions/{sid}")
-                job = self.matching_job(session, sid, config)
+                job = self.matching_job(session, sid, config, exclude_ids=known)
                 if job is None:
                     raise ValueError("重建提交结果仍未知，暂时无法确认下游任务已停止")
-                linked = self.store.link(key, {**linked, "config": config, "job_id": valid_id(job["id"])})
+                linked = self.store.link(key, {"session_id": sid, "config": config, "job_id": valid_id(job["id"])})
             return linked
 
     def cancel(self, job_id):
