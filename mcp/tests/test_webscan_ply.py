@@ -82,3 +82,34 @@ def test_large_brush_ply_is_checked_using_only_a_bounded_prefix(tmp_path):
         result = Webscan(Settings(data_dir=tmp_path), Store(tmp_path), client).result(JOB)
     assert result["ply_vertex_count"] == count
     assert result["files"][0]["url"] == f"http://127.0.0.1:8787{ARTIFACT}?download=true"
+
+
+@pytest.mark.parametrize("backend,report_backend", [
+    ("reference", "reference"),
+    ("brush", "brush"),
+    ("reference", None),
+])
+def test_result_reports_actual_training_backend(tmp_path, backend, report_backend):
+    ply = ply_fixture(count=192)
+    report = {"backend": report_backend, "gaussians": 192} if report_backend else {"gaussians": 192}
+
+    def respond(request):
+        if request.url.path == f"/api/jobs/{JOB}":
+            return httpx.Response(200, json={
+                "id": JOB, "session_id": SESSION, "status": "succeeded",
+                "config": {"backend": backend, "steps": 120, "resolution": 96},
+                "report": report,
+            })
+        if request.url.path == f"/api/jobs/{JOB}/artifacts":
+            return httpx.Response(200, json={"job_id": JOB, "files": [{"name": "gaussians.ply", "bytes": len(ply)}]})
+        assert request.url.path == ARTIFACT
+        prefix = ply[:16384]
+        return httpx.Response(206, headers={"Content-Range": f"bytes 0-{len(prefix)-1}/{len(ply)}",
+                                            "Content-Length": str(len(prefix))},
+                              stream=httpx.ByteStream(prefix))
+
+    with httpx.Client(base_url="http://127.0.0.1:8787", transport=httpx.MockTransport(respond)) as client:
+        result = Webscan(Settings(data_dir=tmp_path), Store(tmp_path), client).result(JOB)
+    assert result["backend"] == backend
+    if report_backend is not None:
+        assert result["backend"] == result["report"]["backend"]
