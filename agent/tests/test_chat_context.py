@@ -102,6 +102,16 @@ def test_current_generation_includes_stage_review_and_generated_views_when_prese
     assert facts["generatedViews"] == 12
 
 
+def test_chat_context_provides_grounded_photo_reconstruction_workflow():
+    messages, _ = chat_context(turn("current", "我拍了 12 张照片，要在哪里导入重建？"), [], [], None)
+    facts = json.loads(messages[0].content.split("\n", 1)[1])
+    workflow = facts["photo_reconstruction_workflow"]
+    assert "Web Scan" in workflow["location"]
+    assert any("新建采集" in step for step in workflow["steps"])
+    assert any("导入照片" in step for step in workflow["steps"])
+    assert any("完成并重建" in step for step in workflow["steps"])
+
+
 def test_chat_context_provides_grounded_download_formats_and_artifacts():
     # 1. Blank session facts include supported download formats
     messages, _ = chat_context(turn("current", "完成后能下载什么格式？"), [], [], None)
