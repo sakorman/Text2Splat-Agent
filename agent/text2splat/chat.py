@@ -56,21 +56,14 @@ def chat_context(turn, previous, memories, job, budget=12000):
     job = public_job(job)
     facts = {"current_generation": {k: job.get(k) for k in ("id", "status", "message", "prompt")} if job else None,
              "photo_reconstruction_workflow": {
-                 "location": "本机 Web Scan 工作台",
-                 "steps": [
-                     "打开 Web Scan 工作台首页",
-                     "点击「新建采集」创建采集项目",
-                     "进入采集项目后点击「导入照片 / 视频」（准备至少 12 张不同角度照片或一段环绕视频）",
-                     "复查照片无误后点击「完成并重建」",
-                 ],
-                 "chat_page_role": "当前造物方舟聊天页仅支持文字对话设计与文本生成 3D，无实拍多图重建导入入口",
+                 "location": "Web Scan 工作台",
+                 "steps": ["新建采集", "导入照片 / 视频（≥12张）", "完成并重建"],
              },
              "supported_download_formats": {
-                 "primary": "Gaussian PLY (gaussians.ply) - 完整 3DGS 点云产物，含高斯椭球几何与球谐颜色参数，归档与 SuperSplat 精修首选",
-                 "web_view": "Splat (preview.splat) - 兼容 WebGL/WebGPU 查看器的轻量高斯格式",
-                 "metadata": ["cameras.json (相机位姿与内参)", "report.json (训练与评测报告)"],
+                 "primary": "Gaussian PLY (gaussians.ply)",
+                 "web_view": "Splat (preview.splat)",
+                 "metadata": ["cameras.json", "report.json"],
                  "unsupported_mesh_formats": ["GLB", "glTF", "OBJ", "FBX", "STL"],
-                 "mesh_editing_note": "本项目输出为高斯泼溅点云而非三角面网格；进行多边形网格面编辑前需先通过工具转换为网格面",
              },
              "generation_requires_explicit_request": True}
     if job:
