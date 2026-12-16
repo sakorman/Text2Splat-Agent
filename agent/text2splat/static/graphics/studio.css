@@ -85,6 +85,10 @@ textarea::placeholder { color: #acabb3; }
 .draft-toggle input { accent-color: var(--accent); margin: 0; }
 .form-actions, .stage-head, .result-footer, #result-actions, .progress-head, .pending-actions, .job-actions, .result-metrics { display: flex; align-items: center; gap: 10px; }
 .form-actions { justify-content: space-between; margin-top: 10px; }
+.form-hints { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.prompt-counter { font: 11px ui-monospace, monospace; color: var(--muted); }
+.prompt-limit-hint { font-size: 11.5px; color: var(--warn); }
+.prompt-box.limit-reached { border-color: var(--warn); }
 #shortcut { font: 11px ui-monospace, monospace; color: var(--muted); }
 .primary { margin-left: auto; padding: 9px 17px; min-height: 40px; color: #342418; border: none; border-radius: 9px; font-size: 14px; font-weight: 650; background: var(--accent); }
 .primary::after { content: "↑"; margin-left: 8px; }

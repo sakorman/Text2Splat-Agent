@@ -102,6 +102,54 @@ def test_current_generation_includes_stage_review_and_generated_views_when_prese
     assert facts["generatedViews"] == 12
 
 
+def test_chat_context_provides_grounded_photo_reconstruction_workflow():
+    messages, _ = chat_context(turn("current", "我拍了 12 张照片，要在哪里导入重建？"), [], [], None)
+    facts = json.loads(messages[0].content.split("\n", 1)[1])
+    workflow = facts["photo_reconstruction_workflow"]
+    assert "Web Scan" in workflow["location"]
+    assert any("新建采集" in step for step in workflow["steps"])
+    assert any("导入照片" in step for step in workflow["steps"])
+    assert any("完成并重建" in step for step in workflow["steps"])
+
+
+def test_chat_context_provides_grounded_download_formats_and_artifacts():
+    # 1. Blank session facts include supported download formats
+    messages, _ = chat_context(turn("current", "完成后能下载什么格式？"), [], [], None)
+    root_facts = json.loads(messages[0].content.split("\n", 1)[1])
+    formats = root_facts["supported_download_formats"]
+    assert "Gaussian PLY" in formats["primary"]
+    assert "Splat" in formats["web_view"]
+    assert "GLB" in formats["unsupported_mesh_formats"]
+
+    # 2. Completed job includes downloadable_files and ply_vertex_count
+    job = dict(
+        id="a" * 32,
+        status="READY",
+        mode="THREE_D",
+        reconstructionId="b" * 32,
+        sessionId="c" * 32,
+        result={
+            "job_id": "b" * 32,
+            "session_id": "c" * 32,
+            "ply_vertex_count": 20026,
+            "files": [
+                {"name": "gaussians.ply", "bytes": 204800, "url": "/download/gaussians.ply"},
+                {"name": "preview.splat", "bytes": 102400, "url": "/download/preview.splat"},
+                {"name": "cameras.json", "bytes": 1024, "url": "/download/cameras.json"},
+                {"name": "report.json", "bytes": 2048, "url": "/download/report.json"},
+            ],
+            "viewer_url": "/viewer/index.html",
+        },
+        prompt="青瓷小鸟",
+    )
+    messages, _ = chat_context(turn("current", "这次作品可以下载什么？"), [], [], job)
+    facts = json.loads(messages[0].content.split("\n", 1)[1])["current_generation"]
+    assert facts["ply_vertex_count"] == 20026
+    assert [f["name"] for f in facts["downloadable_files"]] == [
+        "gaussians.ply", "preview.splat", "cameras.json", "report.json"
+    ]
+
+
 def test_chat_context_provides_available_actions_including_standalone_preview():
     # 1. READY job with viewer_url includes 「打开完整预览」
     job_ready = dict(
@@ -120,13 +168,13 @@ def test_chat_context_provides_available_actions_including_standalone_preview():
         prompt="青瓷小鸟",
     )
     messages, _ = chat_context(turn("current", "哪里能单独打开预览？"), [], [], job_ready)
-    facts = json.loads(messages[0].content.split("\n", 1)[1])["current_generation"]
+    facts = json.loads(messages[0].content.split("\n", 1)[1])
     assert any("打开完整预览" in a for a in facts["available_actions"])
     assert any("保存截图" in a for a in facts["available_actions"])
 
     # 2. Running job includes 「取消生成」
     job_running = dict(id="b" * 32, status="MULTIVIEW", prompt="青瓷小鸟")
     messages, _ = chat_context(turn("current", "可以取消吗？"), [], [], job_running)
-    facts = json.loads(messages[0].content.split("\n", 1)[1])["current_generation"]
+    facts = json.loads(messages[0].content.split("\n", 1)[1])
     assert any("取消生成" in a for a in facts["available_actions"])
 
