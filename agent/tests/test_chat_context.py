@@ -100,3 +100,33 @@ def test_current_generation_includes_stage_review_and_generated_views_when_prese
     assert facts["stage"] == "review"
     assert facts["review"] == {"consistent": False, "reason": "第 5 张视图翅膀花纹偏移"}
     assert facts["generatedViews"] == 12
+
+
+def test_chat_context_provides_available_actions_including_standalone_preview():
+    # 1. READY job with viewer_url includes 「打开完整预览」
+    job_ready = dict(
+        id="a" * 32,
+        status="READY",
+        mode="THREE_D",
+        reconstructionId="b" * 32,
+        sessionId="c" * 32,
+        result={
+            "job_id": "b" * 32,
+            "session_id": "c" * 32,
+            "ply_vertex_count": 20026,
+            "files": [{"name": "gaussians.ply", "bytes": 204800, "url": "/download/gaussians.ply"}],
+            "viewer_url": "/viewer/index.html",
+        },
+        prompt="青瓷小鸟",
+    )
+    messages, _ = chat_context(turn("current", "哪里能单独打开预览？"), [], [], job_ready)
+    facts = json.loads(messages[0].content.split("\n", 1)[1])["current_generation"]
+    assert any("打开完整预览" in a for a in facts["available_actions"])
+    assert any("保存截图" in a for a in facts["available_actions"])
+
+    # 2. Running job includes 「取消生成」
+    job_running = dict(id="b" * 32, status="MULTIVIEW", prompt="青瓷小鸟")
+    messages, _ = chat_context(turn("current", "可以取消吗？"), [], [], job_running)
+    facts = json.loads(messages[0].content.split("\n", 1)[1])["current_generation"]
+    assert any("取消生成" in a for a in facts["available_actions"])
+
