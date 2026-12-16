@@ -23,6 +23,7 @@ import {
   analyzeViewDiagnostics,
   buildDiagnosisPrompt,
   buildRetryPrompt,
+  evaluatePromptLimit,
 } from "./job-helpers.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -96,6 +97,27 @@ function updateControls() {
           : "发送";
   $("pending-actions").hidden = !pendingChat || submitting || restoring;
   $("new-chat-button").hidden = !turns.length && !current && !pendingChat;
+  updatePromptFeedback(false);
+}
+export function updatePromptFeedback(attemptingMore = false) {
+  const promptEl = $("prompt");
+  if (!promptEl) return;
+  const len = promptEl.value.length;
+  const info = evaluatePromptLimit(len, attemptingMore);
+  const counter = $("prompt-counter");
+  const hint = $("prompt-limit-hint");
+  const box = promptEl.closest(".prompt-box");
+  if (counter) {
+    counter.textContent = info.counterText;
+    counter.hidden = !info.isNearLimit;
+  }
+  if (hint) {
+    hint.textContent = info.warningText;
+    hint.hidden = !info.warningText;
+  }
+  if (box) {
+    box.classList.toggle("limit-reached", info.isAtLimit);
+  }
 }
 function safeLocalUrl(value) {
   if (typeof value !== "string" || !value) return null;
@@ -1017,14 +1039,27 @@ $("prompt").addEventListener("input", () => {
   savePromptDraft(sessionStorage, conversationId, $("prompt").value);
   $("prompt").setCustomValidity("");
   showError("");
+  updatePromptFeedback(false);
 });
 const macKeyboard = /Mac|iPhone|iPad/.test(navigator.platform);
 $("shortcut").textContent = macKeyboard ? "⌘ + Enter" : "Ctrl + Enter";
 $("prompt").addEventListener("keydown", (event) => {
-  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.repeat) return;
+  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.repeat) {
+    const isModifier = event.ctrlKey || event.metaKey || event.altKey;
+    const isNavOrControl = ["Backspace", "Delete", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Tab", "Escape"].includes(event.key);
+    if (!isModifier && !isNavOrControl && event.key && event.key.length === 1 && $("prompt").value.length >= 2000) {
+      updatePromptFeedback(true);
+    }
+    return;
+  }
   if ((event.metaKey || event.ctrlKey) && !$("create-button").disabled) {
     event.preventDefault();
     $("create-form").requestSubmit();
+  }
+});
+$("prompt").addEventListener("beforeinput", (event) => {
+  if (event.inputType && !event.inputType.startsWith("delete") && $("prompt").value.length >= 2000) {
+    updatePromptFeedback(true);
   }
 });
 $("create-form").addEventListener("submit", async (event) => {
