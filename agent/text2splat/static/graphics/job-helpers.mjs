@@ -120,3 +120,34 @@ export function buildRetryPrompt(job, conversationId = null) {
   if (conversationId) return "按原要求再试一次。";
   return "";
 }
+
+export const PROMPT_MAX_LENGTH = 2000;
+export const PROMPT_WARN_THRESHOLD = 1800;
+
+export function evaluatePromptLimit(length, attemptingMore = false, limit = PROMPT_MAX_LENGTH, threshold = PROMPT_WARN_THRESHOLD) {
+  const current = typeof length === "number" && Number.isFinite(length) ? Math.max(0, Math.floor(length)) : 0;
+  const isNearLimit = current >= threshold;
+  const isAtLimit = current >= limit;
+
+  let counterText = "";
+  if (isNearLimit) {
+    counterText = `${current.toLocaleString()} / ${limit.toLocaleString()}`;
+  }
+
+  let warningText = "";
+  if (isAtLimit && attemptingMore) {
+    warningText = `已达到 ${limit.toLocaleString()} 字符上限，后续键入未录入，请删减内容后继续编辑。`;
+  } else if (isAtLimit) {
+    warningText = `已达到 ${limit.toLocaleString()} 字符上限，请删减内容后继续编辑。`;
+  }
+
+  return {
+    current,
+    limit,
+    isNearLimit,
+    isAtLimit,
+    counterText,
+    warningText,
+  };
+}
+

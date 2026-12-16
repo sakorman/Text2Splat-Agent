@@ -186,6 +186,9 @@ class Store:
             if source.width * source.height > 24_000_000 or min(source.size) < 512:
                 raise ValueError("生成图片尺寸不符合要求")
             oriented = ImageOps.exif_transpose(source)
+            if source.format == "PNG" and oriented.mode in ("I;16", "I", "I;16B", "I;16L", "I;16N"):
+                # Map unsigned 16-bit grayscale to 8-bit range to preserve brightness gradations.
+                oriented = oriented.convert("I").point(lambda value: (value + 128) / 257)
             if oriented.has_transparency_data:
                 rgba = oriented.convert("RGBA")
                 image = Image.new("RGB", rgba.size, (128, 128, 128))
