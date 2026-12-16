@@ -8,6 +8,7 @@ import {
   analyzeViewDiagnostics,
   buildDiagnosisPrompt,
   buildRetryPrompt,
+  evaluatePromptLimit,
 } from '../agent/text2splat/static/graphics/job-helpers.mjs';
 
 test('formatBytes and artifactLabel format file sizes and artifact names', () => {
@@ -90,3 +91,34 @@ test('buildRetryPrompt returns failed job prompt or conversational retry phrase'
     '',
   );
 });
+
+test('evaluatePromptLimit provides character count and limit warnings', () => {
+  const belowThreshold = evaluatePromptLimit(500);
+  assert.equal(belowThreshold.isNearLimit, false);
+  assert.equal(belowThreshold.isAtLimit, false);
+  assert.equal(belowThreshold.counterText, '');
+  assert.equal(belowThreshold.warningText, '');
+
+  const nearLimit = evaluatePromptLimit(1999);
+  assert.equal(nearLimit.isNearLimit, true);
+  assert.equal(nearLimit.isAtLimit, false);
+  assert.equal(nearLimit.counterText, '1,999 / 2,000');
+  assert.equal(nearLimit.warningText, '');
+
+  const atLimit = evaluatePromptLimit(2000, false);
+  assert.equal(atLimit.isNearLimit, true);
+  assert.equal(atLimit.isAtLimit, true);
+  assert.equal(atLimit.counterText, '2,000 / 2,000');
+  assert.match(atLimit.warningText, /已达到 2,000 字符上限/);
+
+  const typingBeyondLimit = evaluatePromptLimit(2000, true);
+  assert.equal(typingBeyondLimit.isAtLimit, true);
+  assert.match(typingBeyondLimit.warningText, /后续键入未录入/);
+
+  const afterDelete = evaluatePromptLimit(1997, false);
+  assert.equal(afterDelete.isNearLimit, true);
+  assert.equal(afterDelete.isAtLimit, false);
+  assert.equal(afterDelete.counterText, '1,997 / 2,000');
+  assert.equal(afterDelete.warningText, '');
+});
+

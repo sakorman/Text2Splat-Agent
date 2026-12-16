@@ -111,3 +111,41 @@ def test_chat_context_provides_grounded_photo_reconstruction_workflow():
     assert any("导入照片" in step for step in workflow["steps"])
     assert any("完成并重建" in step for step in workflow["steps"])
 
+
+def test_chat_context_provides_grounded_download_formats_and_artifacts():
+    # 1. Blank session facts include supported download formats
+    messages, _ = chat_context(turn("current", "完成后能下载什么格式？"), [], [], None)
+    root_facts = json.loads(messages[0].content.split("\n", 1)[1])
+    formats = root_facts["supported_download_formats"]
+    assert "Gaussian PLY" in formats["primary"]
+    assert "Splat" in formats["web_view"]
+    assert "GLB" in formats["unsupported_mesh_formats"]
+
+    # 2. Completed job includes downloadable_files and ply_vertex_count
+    job = dict(
+        id="a" * 32,
+        status="READY",
+        mode="THREE_D",
+        reconstructionId="b" * 32,
+        sessionId="c" * 32,
+        result={
+            "job_id": "b" * 32,
+            "session_id": "c" * 32,
+            "ply_vertex_count": 20026,
+            "files": [
+                {"name": "gaussians.ply", "bytes": 204800, "url": "/download/gaussians.ply"},
+                {"name": "preview.splat", "bytes": 102400, "url": "/download/preview.splat"},
+                {"name": "cameras.json", "bytes": 1024, "url": "/download/cameras.json"},
+                {"name": "report.json", "bytes": 2048, "url": "/download/report.json"},
+            ],
+            "viewer_url": "/viewer/index.html",
+        },
+        prompt="青瓷小鸟",
+    )
+    messages, _ = chat_context(turn("current", "这次作品可以下载什么？"), [], [], job)
+    facts = json.loads(messages[0].content.split("\n", 1)[1])["current_generation"]
+    assert facts["ply_vertex_count"] == 20026
+    assert [f["name"] for f in facts["downloadable_files"]] == [
+        "gaussians.ply", "preview.splat", "cameras.json", "report.json"
+    ]
+

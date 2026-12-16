@@ -60,7 +60,8 @@
           <label for="prompt">你的描述</label>
           <div class="prompt-box">
             <textarea id="prompt" name="prompt" minlength="1" maxlength="2000" required rows="4"
-              placeholder="例如，生成一只浅青釉陶瓷小鸟，翅膀上刻着细细的羽纹。"></textarea>
+              placeholder="例如，生成一只浅青釉陶瓷小鸟，翅膀上刻着细细的羽纹。"
+              aria-describedby="prompt-limit-hint prompt-counter"></textarea>
             <div class="composer-tools">
               <button id="upload-reference-button" class="tool-button" type="button" title="上传 1 张参考图直接生成多视角或先预览">上传参考图</button>
               <button id="upload-capture-button" class="tool-button" type="button" title="上传 1 段 MP4/MOV 环绕视频或 12 张实拍照片直接本地重建">上传视频/12图</button>
@@ -72,7 +73,11 @@
               <input id="capture-file-input" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime" multiple hidden />
             </div>
             <div class="form-actions">
-              <span id="shortcut" aria-hidden="true">Ctrl + Enter</span>
+              <div class="form-hints">
+                <span id="shortcut" aria-hidden="true">Ctrl + Enter</span>
+                <span id="prompt-counter" class="prompt-counter" aria-live="polite" aria-atomic="true" hidden></span>
+                <span id="prompt-limit-hint" class="prompt-limit-hint" role="status" aria-live="assertive" hidden></span>
+              </div>
               <button class="primary" id="create-button" type="submit">发送</button>
             </div>
           </div>
