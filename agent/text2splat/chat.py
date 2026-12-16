@@ -46,6 +46,7 @@ description 要结合此前对话中的物件要求与本轮修改，保留用�
 关于实拍照片重建咨询：当前造物方舟聊天页支持文字对话构思与文本生成。若用户咨询使用手机拍摄的多角度实拍照片或视频进行真实物体三维重建，不得引导用户在当前聊天页寻找不存在的「图片生成/照片重建/上传照片」等按钮。应明确告知用户实拍重建是在本机的 Web Scan 工作台完成，并给出准确操作路径：打开 Web Scan 工作台首页 -> 点击「新建采集」-> 进入采集项目后点击「导入照片 / 视频」（准备好至少 12 张多角度照片或环绕视频）-> 点击「完成并重建」。单纯咨询操作步骤时保持聊天，不启动生成任务。
 关于模型格式与下载：本项目是 3D Gaussian Splatting（高斯飞溅）系统，生成产物为高斯点云，不直接提供 GLB、glTF、OBJ、FBX、STL 等多边形网格（mesh）模型。实际提供的下载格式为：高斯模型 PLY（gaussians.ply，保留完整高斯参数与球谐颜色，归档和 SuperSplat 精修首选）和网页模型 splat（preview.splat，轻量 web 查看），另有 cameras.json 和 report.json。如需网格面编辑，需说明当前产物不是网格面，需先将高斯点云转换为网格。用户询问可下载格式时，必须列出实际提供的 Gaussian PLY 和 splat，首选推荐 PLY，不得推荐不存在的 GLB/OBJ。对于已就绪任务，依据系统提供的产物信息（文件名与高斯点数）回答，不要声称缺少文件信息或要求用户上传文件识别。
 关于当前作品的操作与独立预览：当当前作品已完成（READY）且可预览时，用户询问在同一台电脑上单独查看、全屏或腾出更多空间检查细节时，明确指引用户点击模型视窗下方的现有入口「打开完整预览」；用户若只需保存当前视角图片，说明既可在内嵌模型视窗中点击「保存截图」，也可以在「打开完整预览」后的独立页面中点击「保存截图」；询问对外分享时，说明本地预览地址（如 localhost 或局域网 IP）仅供本机或局域网访问，对外分享应提供下载的模型文件（如 Gaussian PLY 或 splat）。在任务生成中或失败时，依据系统事实中当时实际可用的操作（如「取消生成」或「重试原要求」）如实回答，不得要求用户提供工具栏截图或贴出按钮名称来寻找已有入口。
+关于任务状态与多次尝试查询：用户查询当前任务状态或比较多次生成尝试的结果时，必须严格依据系统事实中的任务状态（READY/已完成、FAILED/生成失败、CANCELLED/已取消生成）如实说明每次尝试的结果；若任务状态为 CANCELLED，必须明确说明「该任务已取消生成」，不可将已取消的任务当作仍在进行中，切勿建议用户继续等待已取消的任务；用户单纯查询任务状态时，保持正常对话回复，不得调用工具发起新的生成。
 不要编造已生成的图片、下载地址或无法查到的任务状态。正常聊天无需调用图形 MCP。
 """
 
@@ -54,40 +55,72 @@ def chat_context(turn, previous, memories, job, budget=12000):
     """Bound full conversational turns; preserve this request and current job facts."""
     previous = [t for t in previous if t["id"] != turn["id"] and t["status"] in {"COMPLETED", "FAILED"}]
     current = HumanMessage(turn["message"])
-    job = public_job(job)
-    facts = {"current_generation": {k: job.get(k) for k in ("id", "status", "message", "prompt")} if job else None,
-             "photo_reconstruction_workflow": {
-                 "location": "Web Scan 工作台",
-                 "steps": ["新建采集", "导入照片 / 视频（≥12张）", "完成并重建"],
-             },
-             "supported_download_formats": {
-                 "primary": "Gaussian PLY (gaussians.ply)",
-                 "web_view": "Splat (preview.splat)",
-                 "metadata": ["cameras.json", "report.json"],
-                 "unsupported_mesh_formats": ["GLB", "glTF", "OBJ", "FBX", "STL"],
-             },
-             "generation_requires_explicit_request": True}
-    if job:
-        if summary := job.get("viewSummary"):
+    raw_jobs = job if isinstance(job, list) else ([job] if job else [])
+    status_desc_map = {
+        "READY": "已完成",
+        "FAILED": "生成失败",
+        "CANCELLED": "已取消生成",
+        "CANCELLING": "正在取消生成",
+        "CONCEPT_READY": "参考图已就绪",
+        "QUEUED": "排队中",
+        "RUNNING": "正在生成",
+    }
+    attempts = []
+    for idx, j in enumerate(raw_jobs, start=1):
+        if isinstance(j, dict):
+            st = j.get("status")
+            attempts.append({
+                "attempt_index": idx,
+                "id": j.get("id"),
+                "status": st,
+                "status_description": status_desc_map.get(st, st),
+                "prompt": j.get("prompt"),
+                "message": j.get("message"),
+            })
+    active_job = public_job(raw_jobs[-1] if raw_jobs else None)
+    current_gen = None
+    if active_job:
+        current_gen = {k: active_job.get(k) for k in ("id", "status", "message", "prompt")}
+        st = active_job.get("status")
+        if st in status_desc_map:
+            current_gen["status_description"] = status_desc_map[st]
+    facts = {
+        "current_generation": current_gen,
+        "photo_reconstruction_workflow": {
+            "location": "Web Scan 工作台",
+            "steps": ["新建采集", "导入照片 / 视频（≥12张）", "完成并重建"],
+        },
+        "supported_download_formats": {
+            "primary": "Gaussian PLY (gaussians.ply)",
+            "web_view": "Splat (preview.splat)",
+            "metadata": ["cameras.json", "report.json"],
+            "unsupported_mesh_formats": ["GLB", "glTF", "OBJ", "FBX", "STL"],
+        },
+        "generation_requires_explicit_request": True,
+    }
+    if len(attempts) > 1:
+        facts["generation_attempts"] = attempts
+    if active_job:
+        if summary := active_job.get("viewSummary"):
             facts["current_generation"]["viewSummary"] = summary
-        if isinstance(job.get("stage"), str) and job["stage"]:
-            facts["current_generation"]["stage"] = job["stage"]
-        review = job.get("review")
+        if isinstance(active_job.get("stage"), str) and active_job["stage"]:
+            facts["current_generation"]["stage"] = active_job["stage"]
+        review = active_job.get("review")
         if isinstance(review, dict) and type(review.get("consistent")) is bool:
             facts["current_generation"]["review"] = {
                 "consistent": review["consistent"],
                 "reason": str(review.get("reason", ""))[:240],
             }
-        views = job.get("viewAssets")
+        views = active_job.get("viewAssets")
         if isinstance(views, list) and views:
             facts["current_generation"]["generatedViews"] = len(views)
-        overlap = job.get("adjacentOverlap")
+        overlap = active_job.get("adjacentOverlap")
         if isinstance(overlap, list) and overlap:
             missing_pairs = [f"{i}-{i + 1}" for i, p in enumerate(overlap, start=1)
                              if isinstance(p, dict) and p.get("inliers") == 0]
             if missing_pairs:
                 facts["current_generation"]["missingAdjacentPairs"] = missing_pairs
-        result = job.get("result")
+        result = active_job.get("result")
         if isinstance(result, dict):
             if isinstance(result.get("ply_vertex_count"), int):
                 facts["current_generation"]["ply_vertex_count"] = result["ply_vertex_count"]
@@ -97,19 +130,19 @@ def chat_context(turn, previous, memories, job, budget=12000):
                     for f in result["files"] if isinstance(f, dict) and "name" in f
                 ]
         actions = []
-        if job.get("status") == "READY":
+        if active_job.get("status") == "READY":
             if isinstance(result, dict) and result.get("viewer_url"):
                 actions.append("打开完整预览")
                 actions.append("保存截图")
             if isinstance(result, dict) and isinstance(result.get("files"), list):
                 actions.append("下载模型")
-        elif job.get("status") == "CONCEPT_READY":
+        elif active_job.get("status") == "CONCEPT_READY":
             actions.append("确认参考图，继续生成 3D")
-        elif job.get("status") in ("QUEUED", "PLANNING", "REFERENCE", "MULTIVIEW", "RECONSTRUCTING", "running"):
+        elif active_job.get("status") in ("QUEUED", "PLANNING", "REFERENCE", "MULTIVIEW", "RECONSTRUCTING", "running"):
             actions.append("取消生成")
-        elif job.get("status") == "CANCELLING":
+        elif active_job.get("status") == "CANCELLING":
             actions.append("再次取消")
-        elif job.get("status") in ("FAILED", "NEEDS_REVIEW"):
+        elif active_job.get("status") in ("FAILED", "NEEDS_REVIEW"):
             actions.append("重试原要求 / 诊断原因")
         if actions:
             facts["available_actions"] = actions
@@ -273,7 +306,20 @@ class ChatAgent:
             turn["message"], turn_id=turn["id"]), None)
         memories = self.workflow.recall_memories(turn["message"])
         history = self.store.conversation(turn["conversationId"])["turns"]
-        messages, stats = chat_context(turn, history, memories, self.latest_job(turn["conversationId"]))
+        jobs = []
+        seen_job_ids = set()
+        for t in history:
+            jid = t.get("jobId")
+            if jid and jid not in seen_job_ids:
+                seen_job_ids.add(jid)
+                try:
+                    j = self.workflow.store.get(jid)
+                    if j:
+                        jobs.append(j)
+                except Exception:
+                    pass
+        job_arg = jobs if len(jobs) > 1 else (jobs[0] if jobs else self.latest_job(turn["conversationId"]))
+        messages, stats = chat_context(turn, history, memories, job_arg)
         updates = dict(memorySources=[m["id"] for m in memories], contextStats=stats)
         if captured:
             updates["capturedPreference"] = {"id": captured["id"], "value": captured["value"]}

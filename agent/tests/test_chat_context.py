@@ -178,3 +178,24 @@ def test_chat_context_provides_available_actions_including_standalone_preview():
     facts = json.loads(messages[0].content.split("\n", 1)[1])
     assert any("取消生成" in a for a in facts["available_actions"])
 
+
+def test_chat_context_provides_multiple_generation_attempts_and_cancelled_status():
+    job1 = {"id": "1" * 32, "status": "FAILED", "message": "服务繁忙，生成已中断", "prompt": "青瓷小鸟"}
+    job2 = {"id": "2" * 32, "status": "CANCELLED", "message": "已取消生成", "prompt": "青瓷小鸟"}
+
+    # 1. Querying with both jobs in history
+    messages, _ = chat_context(turn("current", "只查看刚才两次生成尝试，分别简述第一次和第二次的结果"), [], [], [job1, job2])
+    facts = json.loads(messages[0].content.split("\n", 1)[1])
+    assert facts["current_generation"]["status"] == "CANCELLED"
+    assert facts["current_generation"]["status_description"] == "已取消生成"
+    attempts = facts["generation_attempts"]
+    assert len(attempts) == 2
+    assert attempts[0]["status"] == "FAILED" and attempts[0]["status_description"] == "生成失败"
+    assert attempts[1]["status"] == "CANCELLED" and attempts[1]["status_description"] == "已取消生成"
+
+    # 2. Querying with single cancelled job
+    messages, _ = chat_context(turn("current", "最近一次生成任务现在的状态"), [], [], job2)
+    single_facts = json.loads(messages[0].content.split("\n", 1)[1])
+    assert single_facts["current_generation"]["status"] == "CANCELLED"
+    assert single_facts["current_generation"]["status_description"] == "已取消生成"
+
