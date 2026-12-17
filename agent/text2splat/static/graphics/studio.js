@@ -260,6 +260,7 @@ function renderAssets(job, failed) {
         url,
         label: `视图 ${index + 1}`,
         isReference: false,
+        viewIndex: index,
         flagged: flagged.has(index),
         note: pairNotes.get(index) || "",
       });
@@ -275,7 +276,7 @@ function renderAssets(job, failed) {
     return;
   }
   drawer.hidden = false;
-  const flaggedHint = flagged.size ? ` · ${flagged.size} 张存在相邻失配` : "";
+  const flaggedHint = flagged.size ? ` · ${flagged.size} 张包含异常提示` : "";
   $("assets-summary").textContent = views.length
     ? `查看生成的参考图与候选视图（${views.length} 张视图${flaggedHint}，点击放大）`
     : "查看参考图（点击放大）";
@@ -286,6 +287,9 @@ function renderAssets(job, failed) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "asset-thumb";
+      if (!item.isReference && typeof item.viewIndex === "number") {
+        btn.id = `asset-thumb-view-${item.viewIndex}`;
+      }
       if (item.flagged) btn.dataset.flagged = "true";
       btn.title = item.note ? `${item.label}（${item.note}）— 点击放大` : `${item.label} — 点击放大`;
       const img = document.createElement("img");
@@ -295,7 +299,7 @@ function renderAssets(job, failed) {
       if (item.flagged) {
         const flag = document.createElement("span");
         flag.className = "asset-flag";
-        flag.textContent = "失配";
+        flag.textContent = item.note?.includes("失配") ? "失配" : "异常";
         btn.append(flag);
       }
       const cap = document.createElement("span");
@@ -480,9 +484,68 @@ function render(job) {
   renderProgressDetail(job, done, failed);
   const appearanceNote = $("appearance-note");
   appearanceNote.hidden = job.review?.consistent !== false;
-  appearanceNote.textContent = appearanceNote.hidden
-    ? ""
-    : "外观一致性提示：" + (job.review.reason || "部分视图的外观可能有差异。");
+  appearanceNote.replaceChildren();
+  if (!appearanceNote.hidden) {
+    const reasonText = job.review.reason || "部分视图的外观可能有差异。";
+    const textSpan = document.createElement("span");
+    textSpan.className = "appearance-note-text";
+    textSpan.textContent = "外观一致性提示：" + reasonText;
+    appearanceNote.append(textSpan);
+
+    const { flagged: viewFlagged, anomalyRanges } = analyzeViewDiagnostics(job);
+    const views = Array.isArray(job.viewAssets) ? job.viewAssets : [];
+    if (anomalyRanges && anomalyRanges.length > 0) {
+      const actionsSpan = document.createElement("span");
+      actionsSpan.className = "appearance-note-actions";
+      for (const range of anomalyRanges) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "text-button appearance-view-btn";
+        btn.textContent = `查看异常画面（${range.label}）`;
+        btn.title = `定位至 ${range.label}（${range.note}）`;
+        btn.addEventListener("click", () => {
+          const drawer = $("assets-drawer");
+          if (drawer) drawer.open = true;
+          const targetIndex = lightboxItems.findIndex(
+            (item) => !item.isReference && item.viewIndex === range.startIndex
+          );
+          if (targetIndex >= 0) {
+            openLightbox(targetIndex);
+          } else {
+            const thumb = $(`asset-thumb-view-${range.startIndex}`);
+            if (thumb) {
+              thumb.scrollIntoView({ behavior: "smooth", block: "nearest" });
+              thumb.focus();
+            }
+          }
+        });
+        actionsSpan.append(btn);
+      }
+      appearanceNote.append(actionsSpan);
+    } else if (viewFlagged.size > 0) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "text-button appearance-view-btn";
+      btn.textContent = "查看异常画面";
+      btn.addEventListener("click", () => {
+        const drawer = $("assets-drawer");
+        if (drawer) drawer.open = true;
+        const firstIdx = [...viewFlagged].sort((a, b) => a - b)[0];
+        const targetIndex = lightboxItems.findIndex(
+          (item) => !item.isReference && item.viewIndex === firstIdx
+        );
+        if (targetIndex >= 0) {
+          openLightbox(targetIndex);
+        }
+      });
+      appearanceNote.append(btn);
+    } else if (!views.length) {
+      const hintSpan = document.createElement("span");
+      hintSpan.className = "appearance-note-hint";
+      hintSpan.textContent = "（该作品未保留候选视图文件，可按提示核对模型相应角度）";
+      appearanceNote.append(hintSpan);
+    }
+  }
   $("cancel-button").hidden = done;
   $("cancel-button").textContent =
     job.status === "CANCELLING" ? "再次取消" : "取消生成";
