@@ -742,6 +742,8 @@ def test_webscan_http_contract_and_artifact_gate(setup, lost_reply):
         path = request.url.path
         if path == "/api/sessions" and request.method == "POST":
             # A later disk edit must not change the already-validated bytes sent to Web-scan.
+            payload = json.loads(request.content)
+            assert payload.get("import_key") == aid
             if lost_reply != "frames":
                 first_view.write_bytes(png(42))
             return httpx.Response(201, json={"id": sid})
