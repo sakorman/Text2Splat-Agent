@@ -70,6 +70,7 @@ export function jobStatusLabel(status) {
 export function analyzeViewDiagnostics(job) {
   const flagged = new Set();
   const pairNotes = new Map();
+  const anomalyRanges = [];
   const overlap = Array.isArray(job?.adjacentOverlap) ? job.adjacentOverlap : [];
   if (overlap.length) {
     overlap.forEach((pair, index) => {
@@ -91,7 +92,7 @@ export function analyzeViewDiagnostics(job) {
     for (const match of matches) {
       const a = Number(match[1]) - 1;
       const b = Number(match[2]) - 1;
-      if (a >= 0 && a < 12 && b >= 0 && b < 12) {
+      if (a >= 0 && b >= 0) {
         flagged.add(a);
         flagged.add(b);
         pairNotes.set(a, "相邻失配");
@@ -99,7 +100,38 @@ export function analyzeViewDiagnostics(job) {
       }
     }
   }
-  return { flagged, pairNotes };
+
+  const reviewReason = job?.review?.reason;
+  if (typeof reviewReason === "string" && job?.review?.consistent === false) {
+    const rangeRegex = /第?\s*(\d+)(?:\s*(?:至|到|–|-)\s*(\d+))?\s*格(?:[，,:：\s]*([^，。；;\n]+))?/g;
+    for (const match of reviewReason.matchAll(rangeRegex)) {
+      const startGrid = parseInt(match[1], 10);
+      const endGrid = match[2] ? parseInt(match[2], 10) : startGrid;
+      let desc = (match[3] || "").replace(/^(?:有|存在|出现)/, "").trim();
+      if (!desc) desc = "外观异常";
+      const start = Math.min(startGrid, endGrid);
+      const end = Math.max(startGrid, endGrid);
+      anomalyRanges.push({
+        startGrid: start,
+        endGrid: end,
+        startIndex: start - 1,
+        endIndex: end - 1,
+        label: start === end ? `第 ${start} 格` : `第 ${start} 至 ${end} 格`,
+        note: desc,
+      });
+      for (let g = start; g <= end; g++) {
+        const idx = g - 1;
+        if (idx >= 0) {
+          flagged.add(idx);
+          if (!pairNotes.has(idx) || pairNotes.get(idx) === "相邻失配") {
+            pairNotes.set(idx, desc);
+          }
+        }
+      }
+    }
+  }
+
+  return { flagged, pairNotes, anomalyRanges };
 }
 
 export function buildDiagnosisPrompt(job) {

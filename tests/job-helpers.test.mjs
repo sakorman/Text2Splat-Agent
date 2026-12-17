@@ -51,6 +51,30 @@ test('analyzeViewDiagnostics flags zero-inlier pairs from adjacentOverlap and me
     message: '11 对相邻视图中有 2 对缺少经几何验证的共同特征（视图编号 5–6, 8–9）。',
   });
   assert.deepEqual([...fromMessage.flagged].sort((a, b) => a - b), [4, 5, 7, 8]);
+
+  const fromReview = analyzeViewDiagnostics({
+    review: {
+      consistent: false,
+      reason: '第 5 至 9 格有把手重影，第 14 至 19 格有杯底条纹',
+    },
+  });
+  assert.deepEqual(
+    [...fromReview.flagged].sort((a, b) => a - b),
+    [4, 5, 6, 7, 8, 13, 14, 15, 16, 17, 18],
+  );
+  assert.equal(fromReview.pairNotes.get(4), '把手重影');
+  assert.equal(fromReview.pairNotes.get(8), '把手重影');
+  assert.equal(fromReview.pairNotes.get(13), '杯底条纹');
+  assert.equal(fromReview.pairNotes.get(18), '杯底条纹');
+  assert.equal(fromReview.anomalyRanges.length, 2);
+  assert.equal(fromReview.anomalyRanges[0].label, '第 5 至 9 格');
+  assert.equal(fromReview.anomalyRanges[0].startIndex, 4);
+  assert.equal(fromReview.anomalyRanges[0].endIndex, 8);
+  assert.equal(fromReview.anomalyRanges[0].note, '把手重影');
+  assert.equal(fromReview.anomalyRanges[1].label, '第 14 至 19 格');
+  assert.equal(fromReview.anomalyRanges[1].startIndex, 13);
+  assert.equal(fromReview.anomalyRanges[1].endIndex, 18);
+  assert.equal(fromReview.anomalyRanges[1].note, '杯底条纹');
 });
 
 test('buildDiagnosisPrompt includes grounded job facts without commanding immediate generation', () => {
