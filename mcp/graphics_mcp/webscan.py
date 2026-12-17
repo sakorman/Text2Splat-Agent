@@ -120,7 +120,7 @@ class Webscan:
                 # Validate every local file before any upload and send these same bytes.
                 snapshots = [self.store.read_saved_image(asset_set_id, i, asset) for i, asset in enumerate(images)]
                 if capture is None:
-                    session = self.request("POST", "/api/sessions", json={"name": manifest["spec"]["title"][:80]})
+                    session = self.request("POST", "/api/sessions", json={"name": manifest["spec"]["title"][:80], "import_key": asset_set_id})
                     session_id = valid_id(session["id"])
                     self.store.link(key, {"session_id": session_id, "complete": False})
                     capture, orders = self._imported_views(session_id, asset_set_id, images)
