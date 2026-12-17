@@ -151,3 +151,14 @@ export function evaluatePromptLimit(length, attemptingMore = false, limit = PROM
   };
 }
 
+export function formatScreenshotToast(filename) {
+  return `已请求下载：${filename}，可在浏览器下载记录中查看`;
+}
+
+export function screenshotDownloadFilename(job, angleIndex) {
+  const base = job?.spec?.title || job?.prompt?.slice(0, 16) || "model";
+  const clean = base.replace(/[/\\?%*:|"<>]/g, "").trim() || "model";
+  const suffix = typeof angleIndex === "number" ? `-view-${angleIndex + 1}` : "";
+  return `${clean}${suffix}-screenshot.png`;
+}
+

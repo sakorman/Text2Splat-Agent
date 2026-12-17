@@ -24,6 +24,8 @@ import {
   buildDiagnosisPrompt,
   buildRetryPrompt,
   evaluatePromptLimit,
+  formatScreenshotToast,
+  screenshotDownloadFilename,
 } from "./job-helpers.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -75,6 +77,49 @@ function showError(message) {
   $("form-error").textContent = message;
   $("form-error").hidden = !message;
 }
+let studioToastTimer = null;
+function showStudioToast(message, isError = false, downloadUrl = null, filename = null) {
+  let toast = $("studio-toast");
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "studio-toast";
+    document.body.append(toast);
+  }
+  toast.className = "studio-toast" + (isError ? " error" : "");
+  toast.setAttribute("role", isError ? "alert" : "status");
+  toast.setAttribute("aria-live", "polite");
+  toast.replaceChildren();
+  const span = document.createElement("span");
+  span.textContent = message;
+  toast.append(span);
+  if (downloadUrl && filename) {
+    const link = document.createElement("a");
+    link.href = downloadUrl;
+    link.download = filename;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.className = "studio-toast-link";
+    link.textContent = "点此在新窗口查看并另存";
+    toast.append(link);
+  }
+  toast.hidden = false;
+  if (studioToastTimer) clearTimeout(studioToastTimer);
+  studioToastTimer = setTimeout(() => {
+    toast.hidden = true;
+  }, 6000);
+}
+
+window.addEventListener("message", (event) => {
+  if (event.data?.type === "webscan-screenshot") {
+    const { status, filename, message, url } = event.data;
+    if (status === "error") {
+      showStudioToast(message || "截图生成失败，请重试。", true);
+    } else {
+      const text = message || (filename ? formatScreenshotToast(filename) : "已请求下载：截图已生成，可在浏览器下载记录中查看");
+      showStudioToast(text, false, url, filename);
+    }
+  }
+});
 function cleanUrl() {
   window.history.replaceState(null, "", conversationId ? `?chat=${conversationId}` : location.pathname);
 }
@@ -500,7 +545,22 @@ function render(job) {
   for (const file of files) {
     if (file?.url) addLink(artifactLabel(file), file.url, artifactDownloadFilename(file, job));
   }
-  if (viewerUrl) addLink("打开完整预览", viewerUrl);
+  if (viewerUrl) {
+    const screenshotBtn = document.createElement("button");
+    screenshotBtn.type = "button";
+    screenshotBtn.className = "text-button action-link";
+    screenshotBtn.id = "action-screenshot";
+    screenshotBtn.textContent = "保存截图";
+    screenshotBtn.onclick = () => {
+      const iframe = $("viewer");
+      if (iframe?.contentWindow) {
+        iframe.contentWindow.postMessage({ type: "webscan-screenshot-request" }, "*");
+      }
+      showStudioToast("正在生成截图，请稍候…");
+    };
+    $("result-actions").append(screenshotBtn);
+    addLink("打开完整预览", viewerUrl);
+  }
   $("result").querySelector("p").textContent = viewerUrl
     ? "拖动旋转、滚动缩放；若需清理漂浮噪点或调整朝向，可下载 PLY 进 SuperSplat 精修。"
     : "预览暂不可用，可下载模型文件查看。";
