@@ -9,6 +9,8 @@ import {
   buildDiagnosisPrompt,
   buildRetryPrompt,
   evaluatePromptLimit,
+  formatScreenshotToast,
+  screenshotDownloadFilename,
 } from '../agent/text2splat/static/graphics/job-helpers.mjs';
 
 test('formatBytes and artifactLabel format file sizes and artifact names', () => {
@@ -121,4 +123,15 @@ test('evaluatePromptLimit provides character count and limit warnings', () => {
   assert.equal(afterDelete.counterText, '1,997 / 2,000');
   assert.equal(afterDelete.warningText, '');
 });
+
+test('formatScreenshotToast and screenshotDownloadFilename format feedback and filenames', () => {
+  const toast = formatScreenshotToast('model-screenshot.png');
+  assert.equal(toast, '已请求下载：model-screenshot.png，可在浏览器下载记录中查看');
+
+  const job = { spec: { title: '青瓷小鸟' } };
+  assert.equal(screenshotDownloadFilename(job), '青瓷小鸟-screenshot.png');
+  assert.equal(screenshotDownloadFilename(job, 2), '青瓷小鸟-view-3-screenshot.png');
+  assert.equal(screenshotDownloadFilename(null), 'model-screenshot.png');
+});
+
 
